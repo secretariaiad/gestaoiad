@@ -33,7 +33,19 @@ export const DEFAULT_SEMESTERS_SEED = [
 ];
 
 export const PERIOD_TIMES = {
-    'Manhã': { start: '07:00', end: '12:00' },
-    'Tarde': { start: '13:00', end: '18:00' },
-    'Noite': { start: '18:00', end: '22:30' }
+    'Manhã': { start: '08:00', end: '12:00' },
+    'Tarde': { start: '14:00', end: '18:00' },
+    'Noite': { start: '18:00', end: '22:00' }
 };
+
+export const SHIFT_SHORTCUTS = [
+    { label: 'Manhã (4h)', start: '08:00', end: '12:00', period: 'Manhã' },
+    { label: 'Tarde (4h)', start: '14:00', end: '18:00', period: 'Tarde' },
+    { label: 'Noite (4h)', start: '18:00', end: '22:00', period: 'Noite' },
+    { label: '08h–10h (2h)', start: '08:00', end: '10:00', period: 'Manhã' },
+    { label: '10h–12h (2h)', start: '10:00', end: '12:00', period: 'Manhã' },
+    { label: '14h–16h (2h)', start: '14:00', end: '16:00', period: 'Tarde' },
+    { label: '16h–18h (2h)', start: '16:00', end: '18:00', period: 'Tarde' },
+    { label: '18h–20h (2h)', start: '18:00', end: '20:00', period: 'Noite' },
+    { label: '20h–22h (2h)', start: '20:00', end: '22:00', period: 'Noite' }
+];

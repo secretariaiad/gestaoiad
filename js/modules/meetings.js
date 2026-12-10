@@ -85,7 +85,7 @@ export function renderMeetings(container) {
                             <tr>
                                 <td class="nowrap"><strong>${formatDateBR(m.meeting_date)}</strong><div class="text-xs text-muted">${escapeHTML(m.start_time)}</div></td>
                                 <td><strong>${escapeHTML(m.title || getOrgansLabel(m.organ_ids))}</strong>${m.is_unified ? ' <span class="badge badge-amber">Unificada</span>' : ''}</td>
-                                <td><span class="badge ${m.stage === 'ata' ? 'badge-success' : 'badge-beige'}">${m.stage === 'ata' ? 'Ata' : 'Convocação'}</span></td>
+                                <td><span class="badge ${m.stage === 'ata' ? 'badge-success' : 'badge-orange'}">${m.stage === 'ata' ? 'Ata' : 'Convocação'}</span></td>
                                 <td>${escapeHTML(m.room_code || '—')}</td>
                                 <td class="nowrap">
                                     <button class="btn btn-xs btn-secondary" data-load-meet="${escapeHTML(m.id)}">Abrir</button>
@@ -411,7 +411,7 @@ function renderConvocacaoStage(target, onRefresh) {
             organ_id: draft.organ_ids[0] || '',
             event_category: 'reuniao_orgao',
             status: 'confirmado',
-            google_calendar_key: 'reunioes',
+            google_calendar_key: 'secretaria_iad',
             approved_by: store.state.sessionUser?.nome || 'Secretaria',
             created_at: new Date().toISOString(),
             updated_at: new Date().toISOString()
@@ -423,7 +423,7 @@ function renderConvocacaoStage(target, onRefresh) {
             await store.upsertRecord('v2_meetings', 'meetings', draft);
         }
         await triggerGoogleCalendarSync({ action: 'upsert', id: booking.id, type: 'booking' }, store.state.settings);
-        showToast(`Reunião agendada na sala ${draft.room_code} (Calendário Reuniões/Eventos)!`, 'success');
+        showToast(`Reunião agendada na sala ${draft.room_code} (Agenda Secretaria IAD)!`, 'success');
     });
 
     target.querySelector('#conv-to-ata-btn')?.addEventListener('click', () => {

@@ -8,20 +8,34 @@ import { ROOMS_SEED } from '../js/data/rooms-seed.js';
 import { IAD_ORGANS_SEED } from '../js/data/iad-organs-seed.js';
 import { PROINFRA_SECTORS } from '../js/data/proinfra-sectors-seed.js';
 import { PHONE_CATALOG_SEED } from '../js/data/phone-catalog-seed.js';
+import { PERIOD_TIMES, SHIFT_SHORTCUTS } from '../js/data/default-settings-seed.js';
 import { authService, createDemoUser, hashSenhaSHA256, isLocalDemoEnabled, isSecretariaAdmin } from '../js/services/auth-service.js';
 import { supabaseClient } from '../js/services/supabase-client.js';
 import { store } from '../js/services/store.js';
 import {
+    UNIFIED_GOOGLE_CALENDAR,
     buildICSContent,
     checkBookingConflicts,
+    computeAvailableRoomsForWindow,
     computeFreeSlotsForDate,
+    generateRecurrenceDates,
     resolveGoogleCalendarInfo,
     timesOverlap
 } from '../js/services/calendar-sync.js';
+import { answerLocally, askAssistant } from '../js/services/ai-engine.js';
 import { buildMeetingTexts } from '../js/modules/meetings.js';
 import { parseCSVGrade } from '../js/modules/agenda.js';
+import { parseSigaRequisitionText } from '../js/modules/operations.js';
+import { getAllowedRoutesSet, getVisibleNavGroups } from '../js/app.js';
 import { buildCleanSEIHtml } from '../js/services/docx-export.js';
 import { dateToExtendedPT, numberToTextPT, timeToExtendedPT } from '../js/utils/date-extended.js';
+import {
+    getLatestMuralTimestamp,
+    getUnreadMuralNotes,
+    markMuralSeen,
+    parseMuralNote,
+    serializeMuralNote
+} from '../js/utils/mural-notes.js';
 import { escapeHTML, normalizeStr } from '../js/utils/dom.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -160,7 +174,7 @@ await test('7. Cliente Supabase POST-only bloqueia PATCH/DELETE e ativa Preview 
     }
 });
 
-await test('8. Detecção de conflitos, exceções de aula, feriados, vagas, 4 calendários e .ICS', () => {
+await test('8. Detecção de conflitos, exceções de aula, feriados, vagas (08h–22h), agenda única e .ICS', () => {
     const state = {
         rooms: ROOMS_SEED,
         semesters: [{
@@ -216,18 +230,17 @@ await test('8. Detecção de conflitos, exceções de aula, feriados, vagas, 4 c
     const cHoliday = checkBookingConflicts({ date: '2026-09-07', startTime: '09:00', endTime: '11:00', roomCode: 'C05' }, state);
     assert.equal(cHoliday.hasConflict, false);
 
-    // Busca de vagas
+    // Busca de vagas nos turnos oficiais 08:00–22:00
     const slots = computeFreeSlotsForDate('2026-08-10', state, 'C05');
     assert.equal(slots.length, 1);
     assert.deepEqual(slots[0].free, [
-        { start: '07:00', end: '08:00' },
-        { start: '12:00', end: '22:30' }
+        { start: '12:00', end: '22:00' }
     ]);
 
-    // Roteamento dos 4 calendários Google Agenda
-    assert.equal(resolveGoogleCalendarInfo({ room_code: 'F05', event_category: 'espaco_especial' }, ROOMS_SEED).key, 'especiais');
-    assert.equal(resolveGoogleCalendarInfo({ room_code: 'A01', event_category: 'reuniao_orgao' }, ROOMS_SEED).key, 'reunioes');
-    assert.equal(resolveGoogleCalendarInfo({ room_code: 'A01', event_category: 'reserva_pontual' }, ROOMS_SEED).key, 'reservas');
+    // Agenda Google Única (secretaria.iad@ufjf.br)
+    assert.equal(UNIFIED_GOOGLE_CALENDAR.email, 'secretaria.iad@ufjf.br');
+    assert.equal(resolveGoogleCalendarInfo({ room_code: 'F05', event_category: 'reserva_pontual' }, ROOMS_SEED).key, 'secretaria_iad');
+    assert.equal(resolveGoogleCalendarInfo({ room_code: 'A01', event_category: 'reuniao_orgao' }, ROOMS_SEED).key, 'secretaria_iad');
 
     // .ICS com UNTIL dinâmico do semestre e EXDATE
     const ics = buildICSContent({
@@ -442,6 +455,265 @@ await test('18. Acesso de Demonstração Local ativo apenas em preview/localhost
 
     const css = fs.readFileSync(path.join(ROOT, 'css', 'style.css'), 'utf8');
     assert.match(css, /\[data-theme="dark"\]\s+\.ufjf-mini-logo\s*\{[^}]*background\s*:/);
+});
+
+await test('19. Identidade Visual Oficial IAD (cores do Manual, zero bege, fonte Open Sans)', () => {
+    const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    const css = fs.readFileSync(path.join(ROOT, 'css', 'style.css'), 'utf8');
+
+    assert.match(html, /family=Open\+Sans:wght@300;400;600;700;800/);
+    assert.ok(!/Fraunces|Plus\+Jakarta/i.test(html), 'Fontes antigas ainda presentes no index.html');
+    assert.match(css, /#FDB913/i);
+    assert.match(css, /#F7941E/i);
+    assert.match(css, /#F15A22/i);
+    assert.match(css, /#B11116/i);
+    assert.match(css, /#1E1E1E/i);
+    assert.match(css, /--bg-canvas:\s*#F5F6F8/i);
+    assert.match(css, /--bg-canvas:\s*#121214/i);
+    assert.match(css, /font-family:\s*'Open Sans'/);
+
+    for (const stale of ['#FAF7F2', '#EDCA93', '#F3ECE1', 'Fraunces', 'Plus Jakarta']) {
+        assert.equal(css.includes(stale), false, `Tom/fonte antiga encontrada no CSS: ${stale}`);
+    }
+});
+
+await test('20. Turnos oficiais (08–12 / 14–18 / 18–22) e recorrência de 15 semanas / personalizada', () => {
+    assert.deepEqual(PERIOD_TIMES['Manhã'], { start: '08:00', end: '12:00' });
+    assert.deepEqual(PERIOD_TIMES['Tarde'], { start: '14:00', end: '18:00' });
+    assert.deepEqual(PERIOD_TIMES['Noite'], { start: '18:00', end: '22:00' });
+    assert.ok(SHIFT_SHORTCUTS.some(s => s.start === '08:00' && s.end === '10:00'));
+    assert.ok(SHIFT_SHORTCUTS.some(s => s.start === '14:00' && s.end === '18:00'));
+
+    const w15 = generateRecurrenceDates({ startDate: '2026-08-03', mode: 'weekly_15' });
+    assert.equal(w15.length, 15);
+    assert.equal(w15[0], '2026-08-03');
+    assert.equal(w15[1], '2026-08-10');
+    assert.equal(w15[14], '2026-11-09');
+
+    const biw = generateRecurrenceDates({ startDate: '2026-08-03', mode: 'biweekly', weeksCount: 3 });
+    assert.deepEqual(biw, ['2026-08-03', '2026-08-17', '2026-08-31']);
+
+    const daily = generateRecurrenceDates({ startDate: '2026-08-03', mode: 'daily', weeksCount: 3 });
+    assert.deepEqual(daily, ['2026-08-03', '2026-08-04', '2026-08-05']);
+
+    const custom = generateRecurrenceDates({
+        startDate: '2026-08-03',
+        mode: 'custom_days',
+        weeksCount: 2,
+        weekdays: ['Segunda', 'Quarta']
+    });
+    assert.deepEqual(custom, ['2026-08-03', '2026-08-05', '2026-08-10', '2026-08-12']);
+});
+
+await test('21. Parser SIGA parseSigaRequisitionText extrai corretamente os campos do print real 4247112', () => {
+    const rawSiga = `
+Requisição: 4247112        Status: LIBERADO PARA EXECUCAO
+Data: 03/12/2026
+Tipo de serviço: OBRAS CIVIS
+Local: IAD - AUDITÓRIO GERALDO PEREIRA (F 05)
+Requisitante: ANDRE DE LIMA XANDO BAPTISTA   Pessoa contato: ANDRÉ XANDÓ
+Descrição: VERIFICAÇÃO E REPARO DE VAZAMENTO NA COBERTURA DO AUDITÓRIO GERALDO PEREIRA (F 05), COM INFILTRAÇÃO PRÓXIMA AO PALCO.
+    `;
+    const parsed = parseSigaRequisitionText(rawSiga, ROOMS_SEED, PROINFRA_SECTORS);
+    assert.equal(parsed.number, '4247112');
+    assert.equal(parsed.status, 'em_andamento');
+    assert.equal(parsed.date_iso, '2026-12-03');
+    assert.equal(parsed.sector, 'Obras Civis');
+    assert.equal(parsed.room_code, 'F05');
+    assert.equal(parsed.requester_name, 'ANDRE DE LIMA XANDO BAPTISTA');
+    assert.equal(parsed.contact_name, 'ANDRÉ XANDÓ');
+    assert.match(parsed.description, /VAZAMENTO NA COBERTURA/);
+});
+
+await test('22. Motor Analítico Local da IA responde com precisão sem chave Gemini', () => {
+    const fakeNow = new Date('2026-08-10T10:30:00');
+    const mockState = {
+        rooms: ROOMS_SEED.slice(0, 6),
+        semesters: [{ id: 'sem-1', title: '2026.2', start_date: '2026-08-03', end_date: '2026-12-12', holidays: [], is_active: true }],
+        classes: [{ id: 'c1', semester_id: 'sem-1', day_of_week: 'Segunda', start_time: '08:00', end_time: '12:00', subject: 'Pintura I', professor: 'Prof. Carla', room_code: 'A01', active: true }],
+        classExceptions: [],
+        bookings: [{ id: 'b1', room_code: 'A02', booking_date: '2026-08-10', start_time: '14:00', end_time: '16:00', title: 'Reunião DAD', status: 'confirmado', requester_name: 'Chefia' }],
+        loans: [{ id: 'l1', material: 'Projetor Epson', qty: 1, requester_name: 'Prof. Marcos', destination: 'A03', status: 'ativo' }],
+        contracts: [{ id: 'ct1', company: 'Limpeza Alfa', number: '12/2025', validity_date: '2026-09-20', active: true }],
+        inventory: [{ id: 'i1', name: 'Papel A4', qty: 2, min_qty: 5, unit: 'Resma', active: true }],
+        inventoryLogs: [{ id: 'lg1', item_name: 'Papel A4', movement_type: 'saida', qty_delta: -3, qty_after: 2, user_name: 'Felipe', created_at: '2026-08-09T10:00:00Z' }],
+        requisitions: [{ id: 'r1', number: '4247112', sector: 'Obras Civis', room_code: 'F05', description: 'Reparo telhado', status: 'em_andamento' }],
+        notes: [{ id: 'n1', text: 'Chave da F05 na gaveta', author: 'Aline', active: true }],
+        phoneCatalog: PHONE_CATALOG_SEED,
+        organs: IAD_ORGANS_SEED,
+        employees: []
+    };
+
+    const rRooms = answerLocally('Quais salas estão vagas agora?', mockState, fakeNow);
+    assert.equal(rRooms.source, 'local');
+    assert.match(rRooms.text, /A02/);
+    assert.equal(/\*\*A01\*\*/.test(rRooms.text), false, 'A01 está ocupada às 10:30 com Pintura I');
+
+    const rClasses = answerLocally('Quais aulas de hoje?', mockState, fakeNow);
+    assert.match(rClasses.text, /Pintura I/);
+
+    const rLoans = answerLocally('Quais empréstimos em aberto?', mockState, fakeNow);
+    assert.match(rLoans.text, /Projetor Epson/);
+
+    const rContracts = answerLocally('Contratos vencendo em 120 dias', mockState, fakeNow);
+    assert.match(rContracts.text, /Limpeza Alfa/);
+
+    const rInv = answerLocally('Estoque baixo no almoxarifado', mockState, fakeNow);
+    assert.match(rInv.text, /Papel A4/);
+
+    const rReq = answerLocally('Requisições PROINFRA abertas', mockState, fakeNow);
+    assert.match(rReq.text, /4247112/);
+
+    const rPhone = answerLocally('Qual o contato da PROINFRA?', mockState, fakeNow);
+    assert.equal(rPhone.intent, 'contacts');
+    assert.match(rPhone.text, /2102-3713/);
+
+    const win = computeAvailableRoomsForWindow({ date: '2026-08-10', startTime: '09:00', endTime: '11:00' }, mockState);
+    assert.equal(win.freeRooms.some(f => f.room.code === 'A01'), false);
+    assert.equal(win.freeRooms.some(f => f.room.code === 'A02'), true);
+});
+
+await test('23. Quadro Branco Escolar: serialização (post-it, manuscrito, voz, legado) e controle de não lidos', () => {
+    const rawPostit = serializeMuralNote({ kind: 'postit', color: '#FED7AA', text: 'Reunião às 15h' });
+    const parsedPostit = parseMuralNote(rawPostit);
+    assert.equal(parsedPostit.kind, 'postit');
+    assert.equal(parsedPostit.color, '#FED7AA');
+    assert.equal(parsedPostit.text, 'Reunião às 15h');
+
+    const rawDraw = serializeMuralNote({ kind: 'handwriting', imageDataUrl: 'data:image/webp;base64,AAA', caption: 'Mapa' });
+    assert.equal(parseMuralNote(rawDraw).kind, 'handwriting');
+    assert.equal(parseMuralNote(rawDraw).caption, 'Mapa');
+
+    const rawVoice = serializeMuralNote({ kind: 'voice', audioDataUrl: 'data:audio/webm;base64,BBB', durationSec: 12 });
+    assert.equal(parseMuralNote(rawVoice).kind, 'voice');
+    assert.equal(parseMuralNote(rawVoice).durationSec, 12);
+
+    const parsedLegacy = parseMuralNote('Recado antigo simples');
+    assert.equal(parsedLegacy.kind, 'postit');
+    assert.equal(parsedLegacy.legacy, true);
+    assert.equal(parsedLegacy.text, 'Recado antigo simples');
+
+    const fakeMap = new Map();
+    const fakeStorage = {
+        getItem: k => fakeMap.get(k) ?? null,
+        setItem: (k, v) => fakeMap.set(k, String(v))
+    };
+    const felipe = { email: 'felipe@ufjf.br' };
+    const josue = { email: 'josue@ufjf.br' };
+    const notes = [
+        { id: 'n1', text: rawPostit, created_at: '2026-12-10T10:00:00Z', active: true },
+        { id: 'n2', text: rawVoice, created_at: '2026-12-10T12:00:00Z', active: true }
+    ];
+
+    assert.equal(getUnreadMuralNotes(notes, felipe, fakeStorage).length, 2);
+    markMuralSeen(felipe, '2026-12-10T11:00:00Z', fakeStorage);
+    assert.equal(getUnreadMuralNotes(notes, felipe, fakeStorage).length, 1);
+    assert.equal(getUnreadMuralNotes(notes, josue, fakeStorage).length, 2);
+    markMuralSeen(felipe, '2026-12-10T13:00:00Z', fakeStorage);
+    assert.equal(getUnreadMuralNotes(notes, felipe, fakeStorage).length, 0);
+});
+
+await test('24. Menu Lateral Admin vs. Usuário Simples/Visitante (sem Dados e Controles)', () => {
+    const adminGroups = getVisibleNavGroups(true);
+    const adminItems = adminGroups.flatMap(g => g.items.map(i => i.label));
+    assert.deepEqual(adminItems, [
+        'Painel de Gestão',
+        'Agendamentos',
+        'Almoxarifado',
+        'Consultas',
+        'Contratos',
+        'Estágios',
+        'Horários',
+        'Requisições',
+        'Secretaria',
+        'Assistente IA',
+        'Moderação'
+    ]);
+    assert.equal(adminItems.some(l => /dados/i.test(l)), false);
+
+    const adminRoutes = getAllowedRoutesSet(true);
+    for (const directRoute of ['emprestimos', 'reunioes', 'bolsistas', 'interrupcoes', 'configuracoes', 'salas-chaves', 'orgaos-pessoas', 'catalogo']) {
+        assert.ok(adminRoutes.has(directRoute), `Rota direta ausente para admin: ${directRoute}`);
+    }
+
+    const publicGroups = getVisibleNavGroups(false);
+    const publicItems = publicGroups.flatMap(g => g.items.map(i => i.id));
+    assert.deepEqual(publicItems, ['agenda', 'minhas-solicitacoes']);
+    const publicRoutes = getAllowedRoutesSet(false);
+    assert.equal(publicRoutes.has('dashboard'), false);
+    assert.equal(publicRoutes.has('almoxarifado'), false);
+    assert.equal(publicRoutes.has('moderacao'), false);
+});
+
+await test('25. Casos de borda: timezone no Mural, XSS em mídia, multi-dia 15 semanas, IA às 21:30 e WC/Sala 102 SIGA', async () => {
+    // 1. Timezone comparison in Mural unread tracking (-03:00 vs Z)
+    const tzMap = new Map();
+    const tzStorage = {
+        getItem: k => tzMap.get(k) ?? null,
+        setItem: (k, v) => tzMap.set(k, String(v))
+    };
+    const userA = { email: 'andre@ufjf.br' };
+    markMuralSeen(userA, '2026-12-10T17:00:00.000Z', tzStorage);
+    const tzNotes = [
+        { id: 'tz-1', text: 'Novo recado BRT', created_at: '2026-12-10T15:00:00-03:00', active: true }, // 18:00Z > 17:00Z
+        { id: 'tz-2', text: 'Antigo UTC', created_at: '2026-12-10T16:30:00+00:00', active: true }
+    ];
+    const unreadTz = getUnreadMuralNotes(tzNotes, userA, tzStorage);
+    assert.deepEqual(unreadTz.map(n => n.id), ['tz-1']);
+    assert.equal(getLatestMuralTimestamp(tzNotes, '2026-12-10T17:00:00.000Z'), '2026-12-10T18:00:00.000Z');
+
+    // 2. XSS rejection in Mural media URLs
+    const badDraw = serializeMuralNote({ kind: 'handwriting', imageDataUrl: 'javascript:alert(1)' });
+    assert.equal(parseMuralNote(badDraw).imageDataUrl, '');
+    const badVoice = serializeMuralNote({ kind: 'voice', audioDataUrl: 'https://evil.example/a.mp3' });
+    assert.equal(parseMuralNote(badVoice).audioDataUrl, '');
+
+    // 3. Multi-day weekly_15 recurrence (Segunda + Quarta for 15 weeks = 30 dates)
+    const multi15 = generateRecurrenceDates({
+        startDate: '2026-08-03',
+        mode: 'weekly_15',
+        weekdays: ['Segunda', 'Quarta']
+    });
+    assert.equal(multi15.length, 30);
+    assert.equal(multi15[0], '2026-08-03');
+    assert.equal(multi15[1], '2026-08-05');
+
+    // 4. SIGA parser for WC and short old_name ("Sala 102")
+    const parsedWc = parseSigaRequisitionText('Requisição: 999999\nTipo de serviço: Hidráulica\nLocal: IAD - Banheiro WC 12\nDescrição: Torneira', ROOMS_SEED, PROINFRA_SECTORS);
+    assert.equal(parsedWc.room_code, 'WC12');
+    assert.equal(parsedWc.sector, 'Hidráulica');
+    const parsed102 = parseSigaRequisitionText('Requisição: 888888\nTipo de serviço: Elétrica\nLocal: Sala 102 Bloco A\nDescrição: Lâmpada', ROOMS_SEED, PROINFRA_SECTORS);
+    assert.equal(parsed102.room_code, 'A01');
+
+    // 5. AI at 21:30 caps window to 22:00, supports "aulas da semana", and gemini without key reports fallbackReason
+    const lateNow = new Date('2026-08-10T21:30:00');
+    const lateState = {
+        rooms: ROOMS_SEED.slice(0, 3),
+        semesters: [{ id: 'sem-1', title: '2026.2', start_date: '2026-08-03', end_date: '2026-12-12', holidays: [], is_active: true }],
+        classes: [
+            { id: 'c1', semester_id: 'sem-1', day_of_week: 'Segunda', start_time: '08:00', end_time: '12:00', subject: 'Pintura I', professor: 'Carla', room_code: 'A01', active: true },
+            { id: 'c2', semester_id: 'sem-1', day_of_week: 'Quarta', start_time: '14:00', end_time: '18:00', subject: 'Escultura', professor: 'João', room_code: 'A02', active: true }
+        ],
+        classExceptions: [],
+        bookings: [],
+        loans: [],
+        contracts: [],
+        inventory: [],
+        inventoryLogs: [],
+        requisitions: [],
+        notes: []
+    };
+    const rLate = answerLocally('Quais salas estão vagas agora?', lateState, lateNow);
+    assert.match(rLate.text, /21:30–22:00/);
+    assert.equal(/22:30/.test(rLate.text), false);
+
+    const rWeek = answerLocally('Quais aulas da semana?', lateState, lateNow);
+    assert.match(rWeek.text, /Pintura I/);
+    assert.match(rWeek.text, /Escultura/);
+
+    const rGemNoKey = await askAssistant({ question: 'Resumo', mode: 'gemini', apiKey: '' }, lateState);
+    assert.equal(rGemNoKey.source, 'local');
+    assert.ok(rGemNoKey.fallbackReason);
 });
 
 console.log(`\nConcluído: ${passed} suíte(s) executada(s) com 100% de sucesso!`);

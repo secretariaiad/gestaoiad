@@ -1,11 +1,12 @@
 /**
- * Configurações do Sistema (v2_settings, v2_semesters, Google Agenda, Backup, Auditoria)
- * e Assistente IA Gemini Opcional (lendo o estado real da v2.0).
+ * Configurações do Sistema (v2_settings, v2_semesters, Google Agenda Único, Backup, Auditoria)
+ * e Assistente IA Híbrido (Motor Analítico Local Instantâneo + Gemini Multimodal Opcional).
  */
 
 import { store } from '../services/store.js';
 import { supabaseClient } from '../services/supabase-client.js';
 import { triggerGoogleCalendarSync } from '../services/calendar-sync.js';
+import { askAssistant, testGeminiConnection } from '../services/ai-engine.js';
 import { escapeHTML, formatDateBR, formatDateTimeBR, generateId, showToast } from '../utils/dom.js';
 
 export function renderSettings(container) {
@@ -20,7 +21,7 @@ export function renderSettings(container) {
             <div>
                 <span class="eyebrow-tag"><i class="fa-solid fa-sliders"></i> Administração Técnica</span>
                 <h1>Configurações da Secretaria v2.0</h1>
-                <p class="subtitle">Dados institucionais (LGPD-safe), semestres letivos, Google Agenda e Assistente IA opcional.</p>
+                <p class="subtitle">Dados institucionais (LGPD-safe), semestres letivos, Google Agenda único e Assistente IA.</p>
             </div>
             <div class="header-actions">
                 <button class="btn btn-secondary" id="cfg-backup-json"><i class="fa-solid fa-download"></i> Exportar Backup JSON</button>
@@ -37,7 +38,7 @@ export function renderSettings(container) {
                         <div class="form-group"><label>SIAPE (Direção)</label><input type="text" id="cfg-dir-siape" class="input" value="${escapeHTML(inst.direction_siape || '')}"></div>
                     </div>
                     <div class="form-row">
-                        <div class="form-group"><label>E-mail Secretaria</label><input type="email" id="cfg-sec-mail" class="input" value="${escapeHTML(inst.secretariat_email || '')}"></div>
+                        <div class="form-group"><label>E-mail Secretaria</label><input type="email" id="cfg-sec-mail" class="input" value="${escapeHTML(inst.secretariat_email || 'secretaria.iad@ufjf.br')}"></div>
                         <div class="form-group"><label>Cidade</label><input type="text" id="cfg-city" class="input" value="${escapeHTML(inst.city || 'Juiz de Fora')}"></div>
                     </div>
                     <button type="submit" class="btn btn-primary">Salvar Dados Institucionais</button>
@@ -45,10 +46,10 @@ export function renderSettings(container) {
             </div>
 
             <div class="card">
-                <div class="card-header"><h3><i class="fa-brands fa-google"></i> Integrações (Google Agenda & Gemini IA)</h3></div>
+                <div class="card-header"><h3><i class="fa-brands fa-google"></i> Integrações (Google Agenda Único & Gemini IA)</h3></div>
                 <form id="form-cfg-integ" class="card-body form-stack">
                     <div class="form-group">
-                        <label>URL do Web App Google Apps Script (4 Calendários)</label>
+                        <label>URL do Web App Google Apps Script (Agenda Única: secretaria.iad@ufjf.br)</label>
                         <input type="url" id="cfg-gcal-url" class="input" placeholder="https://script.google.com/macros/s/.../exec" value="${escapeHTML(integ.google_calendar_webhook_url || '')}">
                     </div>
                     <label class="checkbox-inline">
@@ -56,17 +57,22 @@ export function renderSettings(container) {
                         <span>Ativar sincronização automática Pull-Verify</span>
                     </label>
                     <hr class="divider">
+                    <div class="info-note">
+                        O <strong>Motor Analítico Local</strong> do Assistente IA funciona sempre, sem chave. A chave Gemini abaixo habilita respostas generativas avançadas e leitura de prints por Visão.
+                    </div>
                     <label class="checkbox-inline">
                         <input type="checkbox" id="cfg-ai-on" ${integ.gemini_enabled ? 'checked' : ''}>
-                        <span>Habilitar Assistente IA Gemini (Opcional)</span>
+                        <span>Preferir Gemini Avançado quando a chave estiver configurada</span>
                     </label>
                     <div class="form-group">
                         <label>Chave API Gemini (armazenada apenas localmente neste navegador)</label>
                         <input type="password" id="cfg-ai-key" class="input" placeholder="Cole sua chave AIza..." value="${escapeHTML(localStorage.getItem('iad_v2_gemini_key') || '')}">
                     </div>
-                    <div class="flex-row gap-sm">
+                    <div id="cfg-ai-diag" class="hidden"></div>
+                    <div class="flex-row flex-wrap gap-sm">
                         <button type="submit" class="btn btn-primary">Salvar Integrações</button>
-                        <button type="button" class="btn btn-secondary" id="cfg-test-gcal">Testar Sincronização</button>
+                        <button type="button" class="btn btn-secondary" id="cfg-test-gcal">Testar Google Agenda</button>
+                        <button type="button" class="btn btn-secondary" id="cfg-test-ai"><i class="fa-solid fa-plug-circle-check"></i> Testar Conexão Gemini</button>
                     </div>
                 </form>
             </div>
@@ -153,6 +159,19 @@ export function renderSettings(container) {
         else showToast(res.error ? `Erro: ${res.error}` : 'Webhook Google Agenda respondendo!', res.error ? 'error' : 'success');
     });
 
+    container.querySelector('#cfg-test-ai').addEventListener('click', async () => {
+        const btn = container.querySelector('#cfg-test-ai');
+        const diag = container.querySelector('#cfg-ai-diag');
+        const key = container.querySelector('#cfg-ai-key').value.trim();
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Testando...';
+        const res = await testGeminiConnection(key);
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-plug-circle-check"></i> Testar Conexão Gemini';
+        diag.className = `banner-alert ${res.ok ? 'banner-success' : 'banner-warning'}`;
+        diag.innerHTML = `<i class="fa-solid ${res.ok ? 'fa-circle-check' : 'fa-triangle-exclamation'}"></i><div>${escapeHTML(res.message)}</div>`;
+    });
+
     container.querySelector('#cfg-backup-json').addEventListener('click', () => {
         const blob = new Blob([JSON.stringify(store.state, null, 2)], { type: 'application/json' });
         const a = document.createElement('a');
@@ -225,107 +244,204 @@ function openSemesterModal(existing, onSaved) {
 }
 
 // ============================================================================
-// ASSISTENTE IA GEMINI OPCIONAL (LENDO SCHEMA REAL DA V2.0)
+// ASSISTENTE IA HÍBRIDO (MOTOR LOCAL INSTANTÂNEO + GEMINI MULTIMODAL)
 // ============================================================================
 const chatMessages = [];
+let aiMode = 'auto'; // 'auto' | 'local' | 'gemini'
+let pendingAttachment = null; // { dataUrl, mimeType, name }
+let isAsking = false;
+
+function formatChatMarkdown(text) {
+    return escapeHTML(text)
+        .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+        .replace(/(^|[\s(])_([^_\n]+)_(?=[\s.,!?:;)]|$)/g, '$1<em>$2</em>')
+        .replace(/\n/g, '<br>');
+}
 
 export function renderAIAssistant(container) {
-    const enabled = Boolean(store.state.settings?.integrations?.gemini_enabled);
-    const hasKey = Boolean(localStorage.getItem('iad_v2_gemini_key'));
+    const apiKey = localStorage.getItem('iad_v2_gemini_key') || '';
+    const hasKey = Boolean(apiKey.trim());
 
-    if (!enabled) {
-        container.innerHTML = `
-            <div class="empty-hero card">
-                <i class="fa-solid fa-robot"></i>
-                <h2>Assistente IA Desativado</h2>
-                <p>O Assistente Gemini é um recurso opcional. Ative-o em <strong>Sistema → Configurações → Integrações</strong> e informe sua chave API.</p>
-            </div>
-        `;
-        return;
-    }
+    const quickPrompts = [
+        'Quais salas estão vagas agora?',
+        'Quais são as aulas de hoje?',
+        'Quais empréstimos estão em aberto?',
+        'Quais contratos vencem em até 120 dias?',
+        'Itens com estoque baixo no almoxarifado',
+        'Resumo das requisições PROINFRA abertas',
+        'Quais pendências e recados temos?'
+    ];
 
     container.innerHTML = `
         <div class="view-header">
             <div>
-                <span class="eyebrow-tag"><i class="fa-solid fa-sparkles"></i> Recurso Opcional • Gemini</span>
+                <span class="eyebrow-tag"><i class="fa-solid fa-wand-magic-sparkles"></i> Inteligência Operacional IAD</span>
                 <h1>Assistente Analítico da Secretaria</h1>
-                <p class="subtitle">Consulte consumo do almoxarifado, reservas, contratos a vencer, empréstimos e grade horária com dados reais da v2.0.</p>
+                <p class="subtitle">Consulte salas vagas, aulas, empréstimos, almoxarifado, contratos, PROINFRA e contatos com resposta instantânea.</p>
+            </div>
+            <div class="header-actions">
+                <select id="ai-mode-select" class="input" style="width:auto;" title="Modo de Resposta">
+                    <option value="auto" ${aiMode === 'auto' ? 'selected' : ''}>Automático (${hasKey ? 'Gemini + Local' : 'Local Instantâneo'})</option>
+                    <option value="local" ${aiMode === 'local' ? 'selected' : ''}>Local Instantâneo (Sem API)</option>
+                    <option value="gemini" ${aiMode === 'gemini' ? 'selected' : ''}>Gemini Avançado</option>
+                </select>
+                <button type="button" class="btn btn-secondary" id="ai-clear-btn" title="Limpar conversa"><i class="fa-solid fa-broom"></i> Limpar</button>
             </div>
         </div>
 
-        ${!hasKey ? `<div class="banner-alert banner-warning mb-md"><i class="fa-solid fa-key"></i><div>Configure sua chave API do Google Gemini em <strong>Configurações</strong> antes de enviar perguntas.</div></div>` : ''}
+        <div class="quick-strip mb-md">
+            ${quickPrompts.map(qp => `
+                <button type="button" class="quick-pill" data-ai-quick="${escapeHTML(qp)}">
+                    <i class="fa-solid fa-bolt"></i> ${escapeHTML(qp)}
+                </button>
+            `).join('')}
+        </div>
 
         <div class="card ai-chat-card">
             <div class="ai-chat-history" id="ai-history">
-                ${chatMessages.length === 0 ? '<div class="empty-muted">Pergunte algo sobre reservas, estoque, contratos, empréstimos ou reuniões do IAD.</div>' : chatMessages.map(m => `
+                ${chatMessages.length === 0 ? `
+                    <div class="empty-muted p-lg">
+                        <i class="fa-solid fa-wand-magic-sparkles" style="font-size:2rem;color:var(--iad-orange);margin-bottom:8px;display:block;"></i>
+                        <strong>Pronto para ajudar!</strong> Clique em um atalho acima ou digite sua pergunta.<br>
+                        <span class="text-xs">Você também pode colar um print (<code>Ctrl+V</code>) ou anexar uma imagem quando usar o modo Gemini.</span>
+                    </div>
+                ` : chatMessages.map(m => `
                     <div class="chat-msg chat-${m.role}">
-                        <div class="chat-bubble">${escapeHTML(m.text).replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>').replace(/\n/g, '<br>')}</div>
+                        <div class="chat-bubble">
+                            ${m.imageDataUrl ? `<img src="${m.imageDataUrl}" alt="Anexo" class="chat-attach-img">` : ''}
+                            <div>${formatChatMarkdown(m.text)}</div>
+                            ${m.meta ? `<div class="chat-meta">${escapeHTML(m.meta)}</div>` : ''}
+                        </div>
                     </div>
                 `).join('')}
             </div>
+
+            ${pendingAttachment ? `
+                <div class="ai-attach-preview">
+                    <img src="${pendingAttachment.dataUrl}" alt="Prévia">
+                    <span class="text-xs">${escapeHTML(pendingAttachment.name || 'Imagem anexada')}</span>
+                    <button type="button" class="btn-icon text-danger" id="ai-rm-attach" title="Remover anexo"><i class="fa-solid fa-xmark"></i></button>
+                </div>
+            ` : ''}
+
             <form id="form-ai-chat" class="ai-chat-input-bar">
-                <input type="text" id="ai-prompt-input" class="input" placeholder="Ex: Quais contratos vencem nos próximos 120 dias? Qual a média de saída de Papel A4?" required>
-                <button type="submit" class="btn btn-primary" ${!hasKey ? 'disabled' : ''}><i class="fa-solid fa-paper-plane"></i> Enviar</button>
+                <label class="btn btn-secondary btn-sm" title="Anexar imagem" style="cursor:pointer;">
+                    <i class="fa-solid fa-image"></i>
+                    <input type="file" id="ai-file-input" accept="image/*" class="hidden">
+                </label>
+                <input type="text" id="ai-prompt-input" class="input" placeholder="Pergunte algo ou cole um print (Ctrl+V)...">
+                <button type="submit" class="btn btn-primary" id="ai-send-btn"><i class="fa-solid fa-paper-plane"></i> Enviar</button>
             </form>
         </div>
     `;
 
-    container.querySelector('#form-ai-chat').addEventListener('submit', async (e) => {
+    const historyEl = container.querySelector('#ai-history');
+    if (historyEl) historyEl.scrollTop = historyEl.scrollHeight;
+
+    container.querySelector('#ai-mode-select')?.addEventListener('change', (e) => {
+        aiMode = e.target.value;
+    });
+
+    container.querySelector('#ai-clear-btn')?.addEventListener('click', () => {
+        chatMessages.length = 0;
+        pendingAttachment = null;
+        renderAIAssistant(container);
+    });
+
+    container.querySelector('#ai-rm-attach')?.addEventListener('click', () => {
+        pendingAttachment = null;
+        renderAIAssistant(container);
+    });
+
+    const loadImageFile = (file) => {
+        if (!file || !file.type.startsWith('image/')) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+            pendingAttachment = {
+                dataUrl: String(reader.result || ''),
+                mimeType: file.type || 'image/png',
+                name: file.name || 'print.png'
+            };
+            renderAIAssistant(container);
+        };
+        reader.readAsDataURL(file);
+    };
+
+    container.querySelector('#ai-file-input')?.addEventListener('change', (e) => {
+        const f = e.target.files?.[0];
+        if (f) loadImageFile(f);
+    });
+
+    const promptInput = container.querySelector('#ai-prompt-input');
+    promptInput?.addEventListener('paste', (e) => {
+        const items = e.clipboardData?.items || [];
+        for (const it of items) {
+            if (it.type.startsWith('image/')) {
+                e.preventDefault();
+                loadImageFile(it.getAsFile());
+                break;
+            }
+        }
+    });
+
+    const submitQuestion = async (questionText) => {
+        if (isAsking) return;
+        const q = String(questionText || '').trim();
+        if (!q && !pendingAttachment) return;
+
+        isAsking = true;
+        const attach = pendingAttachment;
+        pendingAttachment = null;
+
+        chatMessages.push({
+            role: 'user',
+            text: q || 'Analisar imagem anexada',
+            imageDataUrl: attach?.dataUrl || ''
+        });
+        renderAIAssistant(container);
+
+        const sendBtn = container.querySelector('#ai-send-btn');
+        if (sendBtn) {
+            sendBtn.disabled = true;
+            sendBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
+        }
+
+        try {
+            const res = await askAssistant({
+                question: q,
+                imageBase64: attach?.dataUrl || '',
+                imageMimeType: attach?.mimeType || 'image/png',
+                mode: aiMode,
+                apiKey: localStorage.getItem('iad_v2_gemini_key') || ''
+            }, store.state);
+
+            let meta = res.source === 'gemini'
+                ? `Gemini (${res.model})`
+                : 'Motor Analítico Local Instantâneo';
+            if (res.fallbackReason) {
+                meta += ` • Fallback automático (${res.fallbackReason})`;
+            }
+
+            chatMessages.push({
+                role: 'ai',
+                text: res.text,
+                meta
+            });
+        } finally {
+            isAsking = false;
+            renderAIAssistant(container);
+        }
+    };
+
+    container.querySelectorAll('[data-ai-quick]').forEach(btn => {
+        btn.addEventListener('click', () => submitQuestion(btn.dataset.aiQuick));
+    });
+
+    container.querySelector('#form-ai-chat')?.addEventListener('submit', (e) => {
         e.preventDefault();
         const inp = container.querySelector('#ai-prompt-input');
         const q = inp.value.trim();
-        const apiKey = localStorage.getItem('iad_v2_gemini_key');
-        if (!q || !apiKey) return;
-
-        chatMessages.push({ role: 'user', text: q });
         inp.value = '';
-        renderAIAssistant(container);
-
-        const s = store.state;
-        const contextPayload = {
-            semestre_ativo: store.getActiveSemester(),
-            reservas_agendamentos: (s.bookings || []).slice(0, 120),
-            grade_aulas: (s.classes || []).slice(0, 150),
-            emprestimos: (s.loans || []).slice(0, 100),
-            almoxarifado_itens: s.inventory || [],
-            almoxarifado_movimentacoes: (s.inventoryLogs || []).slice(0, 150),
-            requisicoes_proinfra: (s.requisitions || []).slice(0, 100),
-            contratos: s.contracts || [],
-            bolsistas: s.scholars || [],
-            orgaos_iad: s.organs || [],
-            servidores: s.employees || [],
-            reunioes_atas: (s.meetings || []).slice(0, 40)
-        };
-
-        const fullPrompt = `Você é o Assistente Virtual da Secretaria do IAD/UFJF (versão 2.0). Responda em Português do Brasil de forma objetiva e estritamente baseada nos dados JSON abaixo:\n${JSON.stringify(contextPayload)}\n\nPergunta do servidor: ${q}`;
-
-        const models = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
-        let answer = '';
-        let lastErr = '';
-
-        for (const model of models) {
-            try {
-                const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ contents: [{ parts: [{ text: fullPrompt }] }] })
-                });
-                if (!res.ok) {
-                    lastErr = `HTTP ${res.status}`;
-                    continue;
-                }
-                const data = await res.json();
-                answer = data?.candidates?.[0]?.content?.parts?.map(p => p.text).filter(Boolean).join('\n').trim() || '';
-                if (answer) break;
-            } catch (err) {
-                lastErr = err.message;
-            }
-        }
-
-        chatMessages.push({
-            role: 'ai',
-            text: answer || `Não foi possível obter resposta do Gemini (${lastErr || 'verifique sua chave API'}).`
-        });
-        renderAIAssistant(container);
+        submitQuestion(q);
     });
 }

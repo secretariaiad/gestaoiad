@@ -12,6 +12,7 @@ import { IAD_ORGANS_SEED } from '../data/iad-organs-seed.js';
 import { ROOMS_SEED } from '../data/rooms-seed.js';
 import { PHONE_CATALOG_SEED } from '../data/phone-catalog-seed.js';
 import { DEFAULT_SETTINGS_SEED, DEFAULT_SEMESTERS_SEED } from '../data/default-settings-seed.js';
+import { getUnreadMuralNotes } from '../utils/mural-notes.js';
 import { generateId } from '../utils/dom.js';
 
 const LOCAL_PREFIX = 'iad_v2_';
@@ -442,6 +443,20 @@ export const store = {
                     title: `${expiringContracts.length} contrato(s) vencendo em até 120 dias`,
                     subtitle: 'Operações → Contratos',
                     targetView: 'contratos'
+                });
+            }
+
+            // Recados novos no Mural não lidos pelo usuário atual
+            const unreadNotes = getUnreadMuralNotes(s.notes || [], s.sessionUser);
+            if (unreadNotes.length > 0) {
+                items.push({
+                    id: 'notif-mural',
+                    type: 'info',
+                    icon: 'fa-chalkboard',
+                    title: `${unreadNotes.length} recado(s) novo(s) no Mural`,
+                    subtitle: 'Painel de Gestão → Mural de Recados',
+                    targetView: 'dashboard',
+                    action: 'open-mural'
                 });
             }
 

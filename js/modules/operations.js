@@ -1,14 +1,16 @@
 /**
  * Operações da Secretaria:
  * - Empréstimos + Termo Imprimível (lendo Direção/Secretaria de v2_settings)
- * - Requisições PROINFRA (30 setores + Relatório Excel)
- * - Almoxarifado (movimentações granulares + histórico)
+ * - Requisições PROINFRA (30 setores + Colar Print do SIGA via Gemini Vision / OCR Tesseract + Relatório Excel)
+ * - Almoxarifado Aprimorado (Resumo, Barra de Movimentação Rápida, Busca/Filtros, Histórico detalhado, Excel)
  * - Contratos (alerta <= 120d + e-mail de renovação sem abrir 2 abas)
  * - Interrupções de Serviços (Luz, Internet, Elevador, Água)
  */
 
 import { store } from '../services/store.js';
 import { PROINFRA_SECTORS } from '../data/proinfra-sectors-seed.js';
+import { ROOMS_SEED } from '../data/rooms-seed.js';
+import { extractSigaRequisitionWithGemini } from '../services/ai-engine.js';
 import { dateToExtendedPT } from '../utils/date-extended.js';
 import {
     escapeHTML,
@@ -16,9 +18,28 @@ import {
     formatDateTimeBR,
     generateId,
     getLocalISODate,
+    normalizeStr,
     sanitizeUrl,
     showToast
 } from '../utils/dom.js';
+
+let tesseractPromise = null;
+function ensureTesseract() {
+    if (window.Tesseract) return Promise.resolve();
+    if (tesseractPromise) return tesseractPromise;
+    tesseractPromise = new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+        s.async = true;
+        s.onload = () => resolve();
+        s.onerror = () => {
+            tesseractPromise = null;
+            reject(new Error('Não foi possível carregar Tesseract.js'));
+        };
+        document.head.appendChild(s);
+    });
+    return tesseractPromise;
+}
 
 // ============================================================================
 // 1. EMPRÉSTIMOS + TERMO IMPRIMÍVEL
@@ -285,14 +306,14 @@ export function openLoanTermModal(prefillLoan = null) {
         if (!printWin) return showToast('Permita pop-ups para imprimir o termo.', 'warning');
         printWin.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Termo de Empréstimo - IAD</title>
             <style>
-                body { font-family: Arial, sans-serif; margin: 40px; color: #111; line-height: 1.6; font-size: 12pt; }
-                .hdr { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #3B3A3B; padding-bottom: 12px; margin-bottom: 24px; }
+                body { font-family: 'Open Sans', Arial, sans-serif; margin: 40px; color: #1E1E1E; line-height: 1.6; font-size: 12pt; }
+                .hdr { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #1E1E1E; padding-bottom: 12px; margin-bottom: 24px; }
                 .hdr img { height: 64px; object-fit: contain; }
                 .hdr-txt { text-align: center; font-weight: bold; font-size: 11pt; }
                 h2 { text-align: center; text-transform: uppercase; font-size: 13pt; margin: 20px 0; }
                 .blk { margin-bottom: 16px; text-align: justify; }
                 .sigs { display: flex; justify-content: space-between; margin-top: 64px; gap: 32px; }
-                .sig { flex: 1; border-top: 1px solid #111; text-align: center; padding-top: 6px; font-size: 10.5pt; }
+                .sig { flex: 1; border-top: 1px solid #1E1E1E; text-align: center; padding-top: 6px; font-size: 10.5pt; }
             </style></head><body>
             <div class="hdr">
                 <img src="${location.origin}${location.pathname.replace(/[^/]*$/, '')}img/logo_iad.jpg" alt="IAD">
@@ -316,10 +337,158 @@ export function openLoanTermModal(prefillLoan = null) {
 }
 
 // ============================================================================
-// 2. REQUISIÇÕES PROINFRA (30 SETORES)
+// 2. REQUISIÇÕES PROINFRA (30 SETORES + PARSER PRINT DO SIGA)
 // ============================================================================
+
+function matchProinfraSector(rawSector, sectors = PROINFRA_SECTORS) {
+    const norm = normalizeStr(rawSector);
+    if (!norm) return '';
+
+    const exact = sectors.find(s => normalizeStr(s) === norm);
+    if (exact) return exact;
+
+    const partial = sectors.find(s => normalizeStr(s).includes(norm) || norm.includes(normalizeStr(s)));
+    if (partial) return partial;
+
+    const keywordRules = [
+        [/obra|civil|alvenaria|telhad|cobertura|vazamento|infiltracao|piso/, 'Obras Civis'],
+        [/eletric/, 'Elétrica'],
+        [/hidraul|encanamento|torneira|vaso|esgoto|agua/, 'Hidráulica'],
+        [/pintura\s*industrial/, 'Pintura Industrial'],
+        [/pintura|tinta/, 'Pintura'],
+        [/marcenaria|porta|armario|madeira/, 'Marcenaria'],
+        [/chave|fechadura/, 'Chaveiro'],
+        [/serralh|grade|portao/, 'Serralheria'],
+        [/vidr/, 'Vidraçaria'],
+        [/refriger|ar\s*condicionado|climatiz/, 'Equipamentos e Refrigeração'],
+        [/projetor|multimidia|datashow/, 'Projetores e Multimidia'],
+        [/informatica|computador|rede|wifi/, 'Serviços de Informática'],
+        [/elevador/, 'Elevador'],
+        [/telef/, 'Telefonia'],
+        [/cftv|camera/, 'CFTV'],
+        [/dedetiz|desinsetiz/, 'Desinsetização'],
+        [/jardin/, 'Jardinagem']
+    ];
+    for (const [re, target] of keywordRules) {
+        if (re.test(norm) && sectors.includes(target)) return target;
+    }
+    return '';
+}
+
+function matchRoomCodeFromLocal(rawLocal, rooms = ROOMS_SEED) {
+    const str = String(rawLocal || '').trim();
+    if (!str) return '';
+
+    // 1. Código explícito (ex: "(F 05)", "F05", "F-05", "A 01", "WC 12", "WC12")
+    const wcMatch = str.toUpperCase().match(/\bWC\s*[-\s]?\s*(\d{1,2})\b/);
+    if (wcMatch) {
+        const normalizedWc = `WC${wcMatch[1]}`;
+        const foundWc = rooms.find(r => r.code.toUpperCase() === normalizedWc);
+        if (foundWc) return foundWc.code;
+        return normalizedWc;
+    }
+
+    const codeMatch = str.toUpperCase().match(/\b([A-K])\s*[-\s]?\s*(\d{2})\b/);
+    if (codeMatch) {
+        const normalizedCode = `${codeMatch[1]}${codeMatch[2]}`;
+        const found = rooms.find(r => r.code.toUpperCase() === normalizedCode);
+        if (found) return found.code;
+        return normalizedCode;
+    }
+
+    // 2. Match pelo nome antigo / apelido da sala (ex: Auditório, Galeria Guaçuí, Sala 102)
+    const normLocal = normalizeStr(str);
+    const byOldName = rooms.find(r => {
+        const oldNorm = normalizeStr(r.old_name);
+        if (!oldNorm) return false;
+        if (oldNorm.length >= 4) return normLocal.includes(oldNorm);
+        return new RegExp(`\\b${oldNorm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(normLocal);
+    });
+    if (byOldName) return byOldName.code;
+
+    return 'Área Comum';
+}
+
+function mapSigaStatus(rawStatus) {
+    const norm = normalizeStr(rawStatus);
+    if (!norm) return 'pendente';
+    if (/(concluid|finalizad|encerrad|atendid)/.test(norm)) return 'concluido';
+    if (/(cancelad|indeferid|rejeitad)/.test(norm)) return 'cancelado';
+    if (/(liberado|execucao|andamento|em\s*exec)/.test(norm)) return 'em_andamento';
+    return 'pendente';
+}
+
+export function mapStructuredSigaData(data = {}, rooms = ROOMS_SEED, sectors = PROINFRA_SECTORS) {
+    const dateMatch = String(data.date_br || '').match(/(\d{2})\/(\d{2})\/(\d{4})/);
+    const date_iso = dateMatch ? `${dateMatch[3]}-${dateMatch[2]}-${dateMatch[1]}` : '';
+    return {
+        number: String(data.number || '').trim(),
+        siga_status: String(data.siga_status || '').trim(),
+        status: mapSigaStatus(data.siga_status),
+        date_br: dateMatch ? `${dateMatch[1]}/${dateMatch[2]}/${dateMatch[3]}` : '',
+        date_iso,
+        sector: matchProinfraSector(data.sector_raw || data.sector || '', sectors),
+        sector_raw: String(data.sector_raw || data.sector || '').trim(),
+        room_code: matchRoomCodeFromLocal(data.local_raw || data.room_code || '', rooms),
+        local_raw: String(data.local_raw || '').trim(),
+        requester_name: String(data.requester_name || '').trim(),
+        contact_name: String(data.contact_name || '').trim(),
+        description: String(data.description || '').trim()
+    };
+}
+
+/**
+ * Parser robusto para texto extraído (OCR ou copiado) de print de requisição do SIGA
+ */
+export function parseSigaRequisitionText(rawText, rooms = ROOMS_SEED, sectors = PROINFRA_SECTORS) {
+    const text = String(rawText || '').replace(/\r/g, '\n');
+
+    const numMatch = text.match(/Requisi[cç][aã]o\s*[:#-]?\s*(\d{4,12})/i);
+    const statusMatch = text.match(/Status\s*[:\-]?\s*([^\n]+?)(?=\s*(?:\n|Data\s*:|$))/i);
+    const dateMatch = text.match(/Data\s*[:\-]?\s*(\d{2}\/\d{2}\/\d{4})/i);
+    const sectorMatch = text.match(/Tipo\s+de\s+servi[cç]o\s*[:\-]?\s*([^\n]+)/i);
+    const localMatch = text.match(/Local\s*[:\-]?\s*([^\n]+)/i);
+
+    // Requisitante pode estar na mesma linha que Pessoa contato
+    let requesterName = '';
+    let contactName = '';
+    const reqLineMatch = text.match(/Requisitante\s*[:\-]?\s*([^\n]+)/i);
+    if (reqLineMatch?.[1]) {
+        const line = reqLineMatch[1].trim();
+        const splitContact = line.split(/Pessoa\s*(?:de\s*)?contato\s*[:\-]?/i);
+        requesterName = (splitContact[0] || '').trim();
+        if (splitContact[1]) contactName = splitContact[1].trim();
+    }
+    if (!contactName) {
+        const contactMatch = text.match(/Pessoa\s*(?:de\s*)?contato\s*[:\-]?\s*([^\n]+)/i);
+        if (contactMatch?.[1]) contactName = contactMatch[1].trim();
+    }
+
+    let description = '';
+    const descMatch = text.match(/Descri[cç][aã]o\s*[:\-]?\s*([\s\S]+)/i);
+    if (descMatch?.[1]) {
+        description = descMatch[1]
+            .split(/\n\s*(?:Observa[cç][aã]o|Anexo|Hist[oó]rico|Imprimir|Fechar|Voltar)\s*[:\-]?/i)[0]
+            .replace(/\n{2,}/g, '\n')
+            .trim();
+    }
+
+    return mapStructuredSigaData({
+        number: numMatch?.[1] || '',
+        siga_status: statusMatch?.[1]?.trim() || '',
+        date_br: dateMatch?.[1] || '',
+        sector_raw: sectorMatch?.[1]?.trim() || '',
+        local_raw: localMatch?.[1]?.trim() || '',
+        requester_name: requesterName,
+        contact_name: contactName,
+        description
+    }, rooms, sectors);
+}
+
 let reqFilterSector = '';
 let reqFilterStatus = 'abertas';
+
+let reqDocPasteHandler = null;
 
 export function renderRequisitions(container) {
     const all = store.state.requisitions || [];
@@ -335,12 +504,29 @@ export function renderRequisitions(container) {
             <div>
                 <span class="eyebrow-tag"><i class="fa-solid fa-screwdriver-wrench"></i> Manutenção Predial • 30 Setores</span>
                 <h1>Requisições PROINFRA</h1>
-                <p class="subtitle">Gerencie ordens de serviço, triagem de chamados de usuários e relatórios de tempo de atendimento.</p>
+                <p class="subtitle">Cole um print do SIGA (<code>Ctrl+V</code>) para preencher e cadastrar automaticamente ou gerencie os chamados.</p>
             </div>
             <div class="header-actions">
                 <a href="https://siga.ufjf.br" target="_blank" rel="noopener" class="btn btn-secondary"><i class="fa-solid fa-arrow-up-right-from-square"></i> Abrir SIGA</a>
                 <button class="btn btn-secondary" id="btn-req-excel"><i class="fa-solid fa-file-excel"></i> Relatório Excel</button>
+                <button class="btn btn-secondary" id="btn-req-paste-open"><i class="fa-solid fa-paste"></i> Colar Print SIGA</button>
                 <button class="btn btn-primary" id="btn-req-new"><i class="fa-solid fa-plus"></i> Nova Requisição</button>
+            </div>
+        </div>
+
+        <div class="card mb-md siga-drop-banner" id="req-inline-dropzone" tabindex="0">
+            <div class="card-body flex-between flex-wrap gap-md">
+                <div class="flex-row gap-sm">
+                    <div class="siga-drop-icon"><i class="fa-solid fa-camera-retro"></i></div>
+                    <div>
+                        <strong>Cadastro Rápido por Print do SIGA</strong>
+                        <div class="text-xs text-muted">Clique aqui e pressione <code>Ctrl+V</code> com o print copiado, arraste a imagem ou selecione um arquivo para extrair Nº, Data, Tipo de Serviço, Local, Requisitante e Descrição.</div>
+                    </div>
+                </div>
+                <label class="btn btn-sm btn-primary" style="cursor:pointer;">
+                    <i class="fa-solid fa-upload"></i> Selecionar Print
+                    <input type="file" id="req-inline-file" accept="image/*" class="hidden">
+                </label>
             </div>
         </div>
 
@@ -373,7 +559,7 @@ export function renderRequisitions(container) {
                             <td><strong>${escapeHTML(r.number || '—')}</strong></td>
                             <td>${escapeHTML(r.sector)}</td>
                             <td><span class="badge badge-charcoal">${escapeHTML(r.room_code || 'Geral')}</span></td>
-                            <td>${escapeHTML(r.description)}</td>
+                            <td>${escapeHTML(r.description)}${r.notes ? `<div class="text-xs text-muted">${escapeHTML(r.notes)}</div>` : ''}</td>
                             <td>${escapeHTML(r.requester_name)}</td>
                             <td><span class="badge ${r.status === 'concluido' ? 'badge-success' : (r.status === 'triagem' ? 'badge-amber' : 'badge-info')}">${escapeHTML(r.status)}</span></td>
                             <td class="nowrap">
@@ -391,6 +577,55 @@ export function renderRequisitions(container) {
     container.querySelector('#req-f-sector').addEventListener('change', (e) => { reqFilterSector = e.target.value; renderRequisitions(container); });
     container.querySelector('#req-f-status').addEventListener('change', (e) => { reqFilterStatus = e.target.value; renderRequisitions(container); });
     container.querySelector('#btn-req-new').addEventListener('click', () => openReqModal(null, () => renderRequisitions(container)));
+    container.querySelector('#btn-req-paste-open').addEventListener('click', () => openReqModal(null, () => renderRequisitions(container)));
+
+    const handleInlineImage = (file) => {
+        if (!file || !file.type.startsWith('image/')) return;
+        openReqModal(null, () => renderRequisitions(container), file);
+    };
+
+    container.querySelector('#req-inline-file')?.addEventListener('change', (e) => {
+        const f = e.target.files?.[0];
+        if (f) handleInlineImage(f);
+    });
+
+    const dropzone = container.querySelector('#req-inline-dropzone');
+    const extractPasteImage = (e) => {
+        const items = e.clipboardData?.items || [];
+        for (const it of items) {
+            if (it.type.startsWith('image/')) {
+                e.preventDefault();
+                handleInlineImage(it.getAsFile());
+                return true;
+            }
+        }
+        return false;
+    };
+    dropzone?.addEventListener('paste', extractPasteImage);
+    if (reqDocPasteHandler) {
+        document.removeEventListener('paste', reqDocPasteHandler);
+    }
+    reqDocPasteHandler = (e) => {
+        if (!document.body.contains(dropzone)) {
+            document.removeEventListener('paste', reqDocPasteHandler);
+            reqDocPasteHandler = null;
+            return;
+        }
+        const modalRoot = document.getElementById('modal-root');
+        if (modalRoot && modalRoot.innerHTML.trim()) return;
+        const tag = (e.target?.tagName || '').toLowerCase();
+        if (tag === 'input' || tag === 'textarea') return;
+        extractPasteImage(e);
+    };
+    document.addEventListener('paste', reqDocPasteHandler);
+    dropzone?.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.classList.add('drag-over'); });
+    dropzone?.addEventListener('dragleave', () => dropzone.classList.remove('drag-over'));
+    dropzone?.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropzone.classList.remove('drag-over');
+        const f = e.dataTransfer?.files?.[0];
+        if (f) handleInlineImage(f);
+    });
 
     container.querySelector('#btn-req-excel').addEventListener('click', () => {
         if (!all.length) return showToast('Nenhuma requisição para exportar.', 'warning');
@@ -401,6 +636,7 @@ export function renderRequisitions(container) {
             Local: r.room_code,
             Descricao: r.description,
             Solicitante: r.requester_name,
+            Observacoes: r.notes || '-',
             Status: r.status
         })));
     });
@@ -423,19 +659,43 @@ export function renderRequisitions(container) {
     }));
 }
 
-function openReqModal(existing, onSaved) {
+function openReqModal(existing, onSaved, initialImageFile = null) {
     const rooms = (store.state.rooms || []).filter(r => r.active !== false);
     const modalRoot = document.getElementById('modal-root');
 
     modalRoot.innerHTML = `
-        <div class="modal-backdrop active"><div class="modal-card">
+        <div class="modal-backdrop active"><div class="modal-card modal-lg">
             <div class="modal-header">
-                <h3><i class="fa-solid fa-wrench"></i> ${existing ? 'Editar Requisição PROINFRA' : 'Nova Requisição PROINFRA'}</h3>
+                <h3><i class="fa-solid fa-wrench"></i> ${existing ? 'Editar Requisição PROINFRA' : 'Nova Requisição PROINFRA (Print SIGA ou Manual)'}</h3>
                 <button class="btn-icon" id="rq-close"><i class="fa-solid fa-xmark"></i></button>
             </div>
             <form id="form-v2-req" class="modal-body form-stack">
+                <div class="siga-paste-zone" id="rq-paste-zone" tabindex="0">
+                    <div class="flex-between flex-wrap gap-sm">
+                        <div>
+                            <strong><i class="fa-solid fa-paste"></i> Cole o print do SIGA aqui (<code>Ctrl+V</code>) ou arraste a imagem</strong>
+                            <div class="text-xs text-muted" id="rq-ocr-status">O sistema extrai automaticamente Nº da Requisição, Status, Data, Tipo de Serviço, Local, Requisitante e Descrição.</div>
+                        </div>
+                        <div class="flex-row gap-xs">
+                            <label class="btn btn-xs btn-secondary" style="cursor:pointer;">
+                                <i class="fa-solid fa-image"></i> Escolher Imagem
+                                <input type="file" id="rq-file-in" accept="image/*" class="hidden">
+                            </label>
+                            <button type="button" class="btn btn-xs btn-ghost" id="rq-toggle-raw">Colar Texto</button>
+                        </div>
+                    </div>
+                    <div id="rq-thumb-wrap" class="hidden mt-xs">
+                        <img id="rq-thumb-img" src="" alt="Print SIGA" class="siga-thumb">
+                    </div>
+                    <div id="rq-raw-wrap" class="hidden mt-xs">
+                        <textarea id="rq-raw-text" class="input" rows="3" placeholder="Cole aqui o texto copiado do SIGA para extrair os campos..."></textarea>
+                        <button type="button" class="btn btn-xs btn-secondary mt-xs" id="rq-parse-raw-btn">Extrair Campos do Texto</button>
+                    </div>
+                </div>
+
                 <div class="form-row">
-                    <div class="form-group"><label>Nº da Requisição SIGA</label><input type="text" id="rq-num" class="input" value="${escapeHTML(existing?.number || '')}"></div>
+                    <div class="form-group"><label>Nº da Requisição SIGA</label><input type="text" id="rq-num" class="input" value="${escapeHTML(existing?.number || '')}" placeholder="Ex: 4247112"></div>
+                    <div class="form-group"><label>Data da Requisição</label><input type="date" id="rq-date" class="input" value="${escapeHTML((existing?.created_at || getLocalISODate()).slice(0, 10))}"></div>
                     <div class="form-group"><label>Status</label>
                         <select id="rq-status" class="input">
                             ${['pendente', 'em_andamento', 'concluido', 'triagem'].map(st => `<option value="${st}" ${existing?.status === st ? 'selected' : ''}>${st}</option>`).join('')}
@@ -443,7 +703,7 @@ function openReqModal(existing, onSaved) {
                     </div>
                 </div>
                 <div class="form-row">
-                    <div class="form-group"><label>Setor PROINFRA *</label>
+                    <div class="form-group"><label>Setor PROINFRA (Tipo de serviço) *</label>
                         <select id="rq-sector" class="input" required>
                             <option value="">Selecione...</option>
                             ${PROINFRA_SECTORS.map(s => `<option value="${escapeHTML(s)}" ${existing?.sector === s ? 'selected' : ''}>${escapeHTML(s)}</option>`).join('')}
@@ -457,8 +717,11 @@ function openReqModal(existing, onSaved) {
                         </select>
                     </div>
                 </div>
-                <div class="form-group"><label>Solicitante / Responsável *</label><input type="text" id="rq-resp" class="input" value="${escapeHTML(existing?.requester_name || store.state.sessionUser?.nome || '')}" required></div>
-                <div class="form-group"><label>Descrição Breve *</label><textarea id="rq-desc" class="input" rows="3" required>${escapeHTML(existing?.description || '')}</textarea></div>
+                <div class="form-row">
+                    <div class="form-group"><label>Requisitante / Solicitante *</label><input type="text" id="rq-resp" class="input" value="${escapeHTML(existing?.requester_name || store.state.sessionUser?.nome || '')}" required></div>
+                    <div class="form-group"><label>Pessoa Contato / Status SIGA (Obs.)</label><input type="text" id="rq-notes" class="input" value="${escapeHTML(existing?.notes || '')}" placeholder="Ex: Contato: ANDRÉ XANDÓ • LIBERADO PARA EXECUCAO"></div>
+                </div>
+                <div class="form-group"><label>Descrição *</label><textarea id="rq-desc" class="input" rows="3" required>${escapeHTML(existing?.description || '')}</textarea></div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" id="rq-cancel">Cancelar</button>
                     <button type="submit" class="btn btn-primary">Salvar Requisição</button>
@@ -466,11 +729,147 @@ function openReqModal(existing, onSaved) {
             </form>
         </div></div>
     `;
-    const close = () => { modalRoot.innerHTML = ''; };
+
+    let modalPasteHandler = null;
+    const close = () => {
+        if (modalPasteHandler) {
+            document.removeEventListener('paste', modalPasteHandler);
+            modalPasteHandler = null;
+        }
+        modalRoot.innerHTML = '';
+    };
     modalRoot.querySelector('#rq-close').addEventListener('click', close);
     modalRoot.querySelector('#rq-cancel').addEventListener('click', close);
+
+    const applyParsedFields = (parsed) => {
+        if (!parsed) return;
+        if (parsed.number) modalRoot.querySelector('#rq-num').value = parsed.number;
+        if (parsed.date_iso) modalRoot.querySelector('#rq-date').value = parsed.date_iso;
+        if (parsed.status) modalRoot.querySelector('#rq-status').value = parsed.status;
+        if (parsed.sector) modalRoot.querySelector('#rq-sector').value = parsed.sector;
+        if (parsed.room_code) {
+            const roomSel = modalRoot.querySelector('#rq-room');
+            const hasOption = Array.from(roomSel.options).some(o => o.value === parsed.room_code);
+            roomSel.value = hasOption ? parsed.room_code : 'Área Comum';
+        }
+        if (parsed.requester_name) modalRoot.querySelector('#rq-resp').value = parsed.requester_name;
+        if (parsed.description) modalRoot.querySelector('#rq-desc').value = parsed.description;
+
+        const obsParts = [];
+        if (parsed.contact_name) obsParts.push(`Contato: ${parsed.contact_name}`);
+        if (parsed.siga_status) obsParts.push(`SIGA: ${parsed.siga_status}`);
+        if (parsed.local_raw && modalRoot.querySelector('#rq-room').value === 'Área Comum') obsParts.push(`Local: ${parsed.local_raw}`);
+        if (obsParts.length) modalRoot.querySelector('#rq-notes').value = obsParts.join(' • ');
+    };
+
+    const processImageFile = async (file) => {
+        if (!file || !file.type.startsWith('image/')) return;
+        const stEl = modalRoot.querySelector('#rq-ocr-status');
+        const thumbWrap = modalRoot.querySelector('#rq-thumb-wrap');
+        const thumbImg = modalRoot.querySelector('#rq-thumb-img');
+
+        const dataUrl = await new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ''));
+            reader.readAsDataURL(file);
+        });
+
+        thumbImg.src = dataUrl;
+        thumbWrap.classList.remove('hidden');
+
+        const apiKey = localStorage.getItem('iad_v2_gemini_key') || '';
+        if (apiKey.trim()) {
+            stEl.textContent = 'Analisando print do SIGA via Gemini Vision...';
+            try {
+                const rawJson = await extractSigaRequisitionWithGemini(dataUrl, file.type || 'image/png', apiKey);
+                if (rawJson) {
+                    const mapped = mapStructuredSigaData(rawJson, store.state.rooms || ROOMS_SEED, PROINFRA_SECTORS);
+                    applyParsedFields(mapped);
+                    stEl.textContent = 'Campos extraídos com Gemini Vision! Revise e clique em Salvar.';
+                    return;
+                }
+            } catch (_) {
+                // Fallback transparente para Tesseract OCR
+            }
+        }
+
+        stEl.textContent = 'Carregando leitor OCR local (Tesseract.js)...';
+        try {
+            await ensureTesseract();
+            const res = await window.Tesseract.recognize(file, 'por', {
+                logger: m => {
+                    if (m.status === 'recognizing text') {
+                        stEl.textContent = `Lendo print do SIGA (OCR): ${Math.round(m.progress * 100)}%`;
+                    }
+                }
+            });
+            const ocrText = res?.data?.text || '';
+            const parsed = parseSigaRequisitionText(ocrText, store.state.rooms || ROOMS_SEED, PROINFRA_SECTORS);
+            applyParsedFields(parsed);
+            stEl.textContent = 'Leitura OCR concluída! Revise os campos preenchidos antes de salvar.';
+        } catch (err) {
+            stEl.textContent = `Não foi possível ler a imagem automaticamente (${err.message}). Preencha ou use "Colar Texto".`;
+        }
+    };
+
+    const pasteZone = modalRoot.querySelector('#rq-paste-zone');
+    const modalForm = modalRoot.querySelector('#form-v2-req');
+
+    const onPaste = (e) => {
+        const items = e.clipboardData?.items || [];
+        for (const it of items) {
+            if (it.type.startsWith('image/')) {
+                e.preventDefault();
+                processImageFile(it.getAsFile());
+                return;
+            }
+        }
+    };
+    modalForm.addEventListener('paste', onPaste);
+    modalPasteHandler = (e) => {
+        if (!document.body.contains(modalForm)) {
+            document.removeEventListener('paste', modalPasteHandler);
+            modalPasteHandler = null;
+            return;
+        }
+        onPaste(e);
+    };
+    document.addEventListener('paste', modalPasteHandler);
+    pasteZone.addEventListener('dragover', (e) => { e.preventDefault(); pasteZone.classList.add('drag-over'); });
+    pasteZone.addEventListener('dragleave', () => pasteZone.classList.remove('drag-over'));
+    pasteZone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        pasteZone.classList.remove('drag-over');
+        const f = e.dataTransfer?.files?.[0];
+        if (f) processImageFile(f);
+    });
+
+    modalRoot.querySelector('#rq-file-in').addEventListener('change', (e) => {
+        const f = e.target.files?.[0];
+        if (f) processImageFile(f);
+    });
+
+    modalRoot.querySelector('#rq-toggle-raw').addEventListener('click', () => {
+        modalRoot.querySelector('#rq-raw-wrap').classList.toggle('hidden');
+    });
+    modalRoot.querySelector('#rq-parse-raw-btn').addEventListener('click', () => {
+        const raw = modalRoot.querySelector('#rq-raw-text').value;
+        const parsed = parseSigaRequisitionText(raw, store.state.rooms || ROOMS_SEED, PROINFRA_SECTORS);
+        applyParsedFields(parsed);
+        showToast('Campos extraídos do texto colado!', 'success');
+    });
+
+    if (initialImageFile) {
+        processImageFile(initialImageFile);
+    }
+
     modalRoot.querySelector('#form-v2-req').addEventListener('submit', async (e) => {
         e.preventDefault();
+        const reqDate = modalRoot.querySelector('#rq-date').value;
+        const createdAt = reqDate
+            ? `${reqDate}T12:00:00.000Z`
+            : (existing?.created_at || new Date().toISOString());
+
         const rec = {
             id: existing?.id || generateId('req'),
             number: modalRoot.querySelector('#rq-num').value.trim(),
@@ -479,11 +878,13 @@ function openReqModal(existing, onSaved) {
             room_code: modalRoot.querySelector('#rq-room').value,
             requester_name: modalRoot.querySelector('#rq-resp').value.trim(),
             requester_email: existing?.requester_email || store.state.sessionUser?.email || '',
+            notes: modalRoot.querySelector('#rq-notes').value.trim(),
             description: modalRoot.querySelector('#rq-desc').value.trim(),
-            created_at: existing?.created_at || new Date().toISOString(),
+            created_at: createdAt,
             updated_at: new Date().toISOString()
         };
         await store.upsertRecord('v2_requisitions', 'requisitions', rec);
+        await store.logAudit('REQ_SAVE', `Requisição ${rec.number || rec.id} (${rec.sector} / ${rec.room_code})`, 'v2_requisitions', rec.id);
         showToast('Requisição salva!', 'success');
         close();
         onSaved();
@@ -491,69 +892,178 @@ function openReqModal(existing, onSaved) {
 }
 
 // ============================================================================
-// 3. ALMOXARIFADO (GRANULAR)
+// 3. ALMOXARIFADO APRIMORADO (MOVIMENTAÇÃO RÁPIDA + HISTÓRICO DETALHADO)
 // ============================================================================
 let invCategory = '';
+let invSearch = '';
+let invLowOnly = false;
+let invLogFilter = 'all'; // 'all' | 'entrada' | 'saida'
+let invLogSearch = '';
+let invQuickDraft = { itemId: '', dir: 'saida', qty: 1, dest: '', notes: '' };
 
 export function renderInventory(container) {
-    const items = (store.state.inventory || []).filter(i => i.active !== false && (!invCategory || i.category === invCategory));
-    const logs = (store.state.inventoryLogs || []).slice(0, 30);
+    const allItems = (store.state.inventory || []).filter(i => i.active !== false);
+    const items = allItems
+        .filter(i => !invCategory || i.category === invCategory)
+        .filter(i => !invLowOnly || Number(i.qty) <= Number(i.min_qty ?? 3))
+        .filter(i => !invSearch || normalizeStr(`${i.name} ${i.category} ${i.location} ${i.unit}`).includes(normalizeStr(invSearch)));
+
+    const allLogs = store.state.inventoryLogs || [];
+    const lowStockItems = allItems.filter(i => Number(i.qty) <= Number(i.min_qty ?? 3));
+    const recentIn = allLogs.filter(lg => lg.movement_type === 'entrada').slice(0, 30);
+    const recentOut = allLogs.filter(lg => lg.movement_type === 'saida').slice(0, 30);
+
+    const filteredLogs = allLogs
+        .filter(lg => invLogFilter === 'all' || lg.movement_type === invLogFilter)
+        .filter(lg => !invLogSearch || normalizeStr(`${lg.item_name} ${lg.user_name} ${lg.notes}`).includes(normalizeStr(invLogSearch)))
+        .slice(0, 50);
 
     container.innerHTML = `
         <div class="view-header">
             <div>
-                <span class="eyebrow-tag"><i class="fa-solid fa-boxes-stacked"></i> Controle Granular de Estoque</span>
-                <h1>Almoxarifado IAD</h1>
-                <p class="subtitle">Entradas, saídas e auditoria por item (sem sobrescrita em massa).</p>
+                <span class="eyebrow-tag"><i class="fa-solid fa-boxes-stacked"></i> Controle de Estoque IAD</span>
+                <h1>Almoxarifado</h1>
+                <p class="subtitle">Entrada e saída rápida de materiais, controle de destinatário e histórico completo de movimentações.</p>
             </div>
             <div class="header-actions">
+                <button class="btn btn-secondary" id="btn-inv-excel"><i class="fa-solid fa-file-excel"></i> Exportar Excel</button>
                 <button class="btn btn-primary" id="btn-inv-new"><i class="fa-solid fa-plus"></i> Novo Material</button>
             </div>
         </div>
 
-        <div class="tabs-bar mb-md">
-            ${[['', 'Todos'], ['expediente', 'Expediente'], ['copa', 'Copa'], ['eletronicos', 'Eletrônicos'], ['limpeza', 'Limpeza'], ['outros', 'Outros']].map(([val, lbl]) => `
-                <button class="tab-pill ${invCategory === val ? 'active' : ''}" data-inv-cat="${val}">${lbl}</button>
-            `).join('')}
+        <div class="kpi-grid">
+            <div class="kpi-card">
+                <div class="kpi-icon"><i class="fa-solid fa-boxes-stacked"></i></div>
+                <div class="kpi-meta"><span class="kpi-value">${allItems.length}</span><span class="kpi-label">Materiais Cadastrados</span></div>
+            </div>
+            <div class="kpi-card kpi-terracotta">
+                <div class="kpi-icon"><i class="fa-solid fa-triangle-exclamation"></i></div>
+                <div class="kpi-meta"><span class="kpi-value">${lowStockItems.length}</span><span class="kpi-label">Estoque Baixo (≤ Mínimo)</span></div>
+            </div>
+            <div class="kpi-card kpi-charcoal">
+                <div class="kpi-icon"><i class="fa-solid fa-arrow-down"></i></div>
+                <div class="kpi-meta"><span class="kpi-value">${recentIn.length}</span><span class="kpi-label">Entradas Recentes</span></div>
+            </div>
+            <div class="kpi-card kpi-amber">
+                <div class="kpi-icon"><i class="fa-solid fa-arrow-up"></i></div>
+                <div class="kpi-meta"><span class="kpi-value">${recentOut.length}</span><span class="kpi-label">Saídas Recentes</span></div>
+            </div>
+        </div>
+
+        <div class="card mb-lg">
+            <div class="card-header">
+                <h3><i class="fa-solid fa-bolt"></i> Movimentação Rápida (Entrada / Saída)</h3>
+                <span id="inv-quick-preview" class="badge badge-neutral">Selecione um material</span>
+            </div>
+            <form id="form-inv-quick" class="card-body">
+                <div class="form-row">
+                    <div class="form-group" style="flex:2;min-width:210px;">
+                        <label>Material *</label>
+                        <select id="inv-q-item" class="input" required>
+                            <option value="">Selecione o material...</option>
+                            ${allItems.map(it => `<option value="${escapeHTML(it.id)}" ${invQuickDraft.itemId === it.id ? 'selected' : ''}>${escapeHTML(it.name)} (Saldo: ${it.qty} ${escapeHTML(it.unit)})</option>`).join('')}
+                        </select>
+                    </div>
+                    <div class="form-group" style="max-width:170px;">
+                        <label>Operação *</label>
+                        <select id="inv-q-dir" class="input">
+                            <option value="saida" ${invQuickDraft.dir === 'saida' ? 'selected' : ''}>Saída (-)</option>
+                            <option value="entrada" ${invQuickDraft.dir === 'entrada' ? 'selected' : ''}>Entrada (+)</option>
+                        </select>
+                    </div>
+                    <div class="form-group" style="max-width:190px;">
+                        <label>Quantidade *</label>
+                        <div class="flex-row gap-xs">
+                            <input type="number" id="inv-q-qty" class="input" min="1" value="${escapeHTML(String(invQuickDraft.qty || 1))}" required>
+                            <button type="button" class="btn btn-xs btn-secondary" data-q-bump="1">+1</button>
+                            <button type="button" class="btn btn-xs btn-secondary" data-q-bump="5">+5</button>
+                            <button type="button" class="btn btn-xs btn-secondary" data-q-bump="10">+10</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="form-row mt-xs">
+                    <div class="form-group">
+                        <label>Quem retirou / Destino (órgão, servidor ou sala)</label>
+                        <input type="text" id="inv-q-dest" class="input" value="${escapeHTML(invQuickDraft.dest)}" placeholder="Ex: Prof.ª Ana / Sala H01 / Secretaria PPG">
+                    </div>
+                    <div class="form-group">
+                        <label>Observação</label>
+                        <input type="text" id="inv-q-notes" class="input" value="${escapeHTML(invQuickDraft.notes)}" placeholder="Ex: Reposição semanal ou Entrega para evento">
+                    </div>
+                    <div class="form-group" style="max-width:210px;justify-content:flex-end;">
+                        <button type="submit" class="btn btn-primary btn-full"><i class="fa-solid fa-check"></i> Registrar Movimentação</button>
+                    </div>
+                </div>
+            </form>
         </div>
 
         <div class="dashboard-grid">
             <div class="card">
-                <div class="card-header"><h3>Itens em Estoque (${items.length})</h3></div>
-                <div class="card-body table-wrap">
-                    ${items.length === 0 ? '<p class="empty-muted">Nenhum item cadastrado nesta categoria.</p>' : `
-                    <table class="data-table">
-                        <thead><tr><th>Material</th><th>Categoria</th><th>Qtd Atual</th><th>Movimentar</th></tr></thead>
-                        <tbody>
-                            ${items.map(it => {
-                                const low = Number(it.qty) <= Number(it.min_qty ?? 3);
-                                return `
-                                    <tr>
-                                        <td><strong>${escapeHTML(it.name)}</strong><div class="text-xs text-muted">${escapeHTML(it.unit)} • ${escapeHTML(it.location || 'Almoxarifado')}</div></td>
-                                        <td><span class="badge badge-neutral">${escapeHTML(it.category)}</span></td>
-                                        <td><span class="badge ${low ? 'badge-danger' : 'badge-success'}">${it.qty} ${escapeHTML(it.unit)}</span></td>
-                                        <td class="nowrap">
-                                            <button class="btn btn-xs btn-secondary" data-inv-move="${escapeHTML(it.id)}" data-dir="saida" title="Registrar Saída">- Saída</button>
-                                            <button class="btn btn-xs btn-primary" data-inv-move="${escapeHTML(it.id)}" data-dir="entrada" title="Registrar Entrada">+ Entrada</button>
-                                        </td>
-                                    </tr>
-                                `;
-                            }).join('')}
-                        </tbody>
-                    </table>`}
+                <div class="card-header">
+                    <h3>Materiais em Estoque (${items.length})</h3>
+                    <div class="flex-row flex-wrap gap-xs">
+                        <label class="checkbox-inline text-xs">
+                            <input type="checkbox" id="inv-low-only" ${invLowOnly ? 'checked' : ''}>
+                            <span>Apenas estoque baixo</span>
+                        </label>
+                        <input type="search" id="inv-search" class="input input-sm" placeholder="Buscar material..." value="${escapeHTML(invSearch)}" style="width:190px;">
+                    </div>
+                </div>
+                <div class="card-body">
+                    <div class="tabs-bar mb-md">
+                        ${[['', 'Todos'], ['expediente', 'Expediente'], ['copa', 'Copa'], ['eletronicos', 'Eletrônicos'], ['limpeza', 'Limpeza'], ['outros', 'Outros']].map(([val, lbl]) => `
+                            <button class="tab-pill ${invCategory === val ? 'active' : ''}" data-inv-cat="${val}">${lbl}</button>
+                        `).join('')}
+                    </div>
+
+                    <div class="table-wrap">
+                        ${items.length === 0 ? '<p class="empty-muted">Nenhum item encontrado neste filtro.</p>' : `
+                        <table class="data-table">
+                            <thead><tr><th>Material</th><th>Categoria</th><th>Saldo</th><th>Ações</th></tr></thead>
+                            <tbody>
+                                ${items.map(it => {
+                                    const low = Number(it.qty) <= Number(it.min_qty ?? 3);
+                                    return `
+                                        <tr>
+                                            <td>
+                                                <strong>${escapeHTML(it.name)}</strong>
+                                                <div class="text-xs text-muted">${escapeHTML(it.unit)} • Mín: ${it.min_qty ?? 3} • ${escapeHTML(it.location || 'Almoxarifado')}</div>
+                                            </td>
+                                            <td><span class="badge badge-neutral">${escapeHTML(it.category)}</span></td>
+                                            <td><span class="badge ${low ? 'badge-danger' : 'badge-success'}">${it.qty} ${escapeHTML(it.unit)}</span></td>
+                                            <td class="nowrap">
+                                                <button class="btn btn-xs btn-secondary" data-inv-move="${escapeHTML(it.id)}" data-dir="saida">- Saída</button>
+                                                <button class="btn btn-xs btn-primary" data-inv-move="${escapeHTML(it.id)}" data-dir="entrada">+ Entrada</button>
+                                                <button class="btn-icon" data-inv-edit="${escapeHTML(it.id)}" title="Editar material"><i class="fa-solid fa-pen"></i></button>
+                                            </td>
+                                        </tr>
+                                    `;
+                                }).join('')}
+                            </tbody>
+                        </table>`}
+                    </div>
                 </div>
             </div>
 
             <div class="card">
-                <div class="card-header"><h3>Últimas Movimentações</h3></div>
+                <div class="card-header">
+                    <h3><i class="fa-solid fa-clock-rotate-left"></i> Últimas Movimentações (${filteredLogs.length})</h3>
+                    <input type="search" id="inv-log-search" class="input input-sm" placeholder="Buscar item, responsável, destino..." value="${escapeHTML(invLogSearch)}" style="width:210px;">
+                </div>
                 <div class="card-body">
-                    ${logs.length === 0 ? '<p class="empty-muted">Nenhuma movimentação registrada.</p>' : `
+                    <div class="tabs-bar mb-md">
+                        <button class="tab-pill ${invLogFilter === 'all' ? 'active' : ''}" data-log-filter="all">Todas</button>
+                        <button class="tab-pill ${invLogFilter === 'entrada' ? 'active' : ''}" data-log-filter="entrada">Entradas</button>
+                        <button class="tab-pill ${invLogFilter === 'saida' ? 'active' : ''}" data-log-filter="saida">Saídas</button>
+                    </div>
+                    ${filteredLogs.length === 0 ? '<p class="empty-muted">Nenhuma movimentação registrada neste filtro.</p>' : `
                     <div class="compact-list">
-                        ${logs.map(lg => `
+                        ${filteredLogs.map(lg => `
                             <div class="compact-row">
                                 <div>
                                     <strong>${escapeHTML(lg.item_name)}</strong>
                                     <div class="text-xs text-muted">${escapeHTML(lg.user_name)} • ${formatDateTimeBR(lg.created_at)}</div>
+                                    ${lg.notes ? `<div class="text-xs">${escapeHTML(lg.notes)}</div>` : ''}
                                 </div>
                                 <span class="badge ${lg.movement_type === 'entrada' ? 'badge-success' : 'badge-amber'}">
                                     ${lg.qty_delta > 0 ? '+' : ''}${lg.qty_delta} → ${lg.qty_after}
@@ -566,29 +1076,146 @@ export function renderInventory(container) {
         </div>
     `;
 
+    // Quick movement bar preview + submit
+    const updateQuickPreview = () => {
+        const itemId = container.querySelector('#inv-q-item').value;
+        const dir = container.querySelector('#inv-q-dir').value;
+        const qtyVal = parseInt(container.querySelector('#inv-q-qty').value, 10) || 0;
+        invQuickDraft.itemId = itemId;
+        invQuickDraft.dir = dir;
+        invQuickDraft.qty = qtyVal || 1;
+        const badge = container.querySelector('#inv-quick-preview');
+        const item = allItems.find(x => x.id === itemId);
+        if (!item) {
+            badge.className = 'badge badge-neutral';
+            badge.textContent = 'Selecione um material';
+            return;
+        }
+        const delta = dir === 'entrada' ? qtyVal : -qtyVal;
+        const nextQty = Math.max(0, Number(item.qty) + delta);
+        badge.className = `badge ${dir === 'entrada' ? 'badge-success' : 'badge-amber'}`;
+        badge.textContent = `Saldo: ${item.qty} → Novo: ${nextQty} ${item.unit}`;
+    };
+
+    container.querySelector('#inv-q-item')?.addEventListener('change', updateQuickPreview);
+    container.querySelector('#inv-q-dir')?.addEventListener('change', updateQuickPreview);
+    container.querySelector('#inv-q-qty')?.addEventListener('input', updateQuickPreview);
+    container.querySelector('#inv-q-dest')?.addEventListener('input', (e) => { invQuickDraft.dest = e.target.value; });
+    container.querySelector('#inv-q-notes')?.addEventListener('input', (e) => { invQuickDraft.notes = e.target.value; });
+    updateQuickPreview();
+    container.querySelectorAll('[data-q-bump]').forEach(b => {
+        b.addEventListener('click', () => {
+            const inp = container.querySelector('#inv-q-qty');
+            inp.value = (parseInt(inp.value, 10) || 0) + Number(b.dataset.qBump);
+            updateQuickPreview();
+        });
+    });
+
+    container.querySelector('#form-inv-quick')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const itemId = container.querySelector('#inv-q-item').value;
+        const dir = container.querySelector('#inv-q-dir').value;
+        const qtyAbs = parseInt(container.querySelector('#inv-q-qty').value, 10);
+        const dest = container.querySelector('#inv-q-dest').value.trim();
+        const obs = container.querySelector('#inv-q-notes').value.trim();
+
+        const item = allItems.find(x => x.id === itemId);
+        if (!item || isNaN(qtyAbs) || qtyAbs <= 0) {
+            return showToast('Selecione o material e informe uma quantidade válida.', 'warning');
+        }
+        if (dir === 'saida' && qtyAbs > Number(item.qty)) {
+            return showToast(`Quantidade maior que o saldo atual (${item.qty}).`, 'warning');
+        }
+
+        const delta = dir === 'entrada' ? qtyAbs : -qtyAbs;
+        const nextQty = Math.max(0, Number(item.qty) + delta);
+        const combinedNotes = [dest ? `Destino/Retirada: ${dest}` : '', obs].filter(Boolean).join(' • ');
+
+        await store.upsertRecord('v2_inventory', 'inventory', {
+            ...item,
+            qty: nextQty,
+            last_modified: new Date().toISOString()
+        });
+        await store.upsertRecord('v2_inventory_logs', 'inventoryLogs', {
+            id: generateId('ilog'),
+            inventory_id: item.id,
+            item_name: item.name,
+            movement_type: dir,
+            qty_delta: delta,
+            qty_after: nextQty,
+            user_name: store.state.sessionUser?.nome || 'Secretaria',
+            notes: combinedNotes,
+            created_at: new Date().toISOString()
+        });
+        invQuickDraft = { itemId: '', dir: 'saida', qty: 1, dest: '', notes: '' };
+        showToast(`Movimentação registrada: ${item.name} → ${nextQty} ${item.unit}`, 'success');
+        renderInventory(container);
+    });
+
+    // Filters and buttons
     container.querySelectorAll('[data-inv-cat]').forEach(b => b.addEventListener('click', () => { invCategory = b.dataset.invCat; renderInventory(container); }));
-    container.querySelector('#btn-inv-new').addEventListener('click', () => openInventoryItemModal(() => renderInventory(container)));
+    container.querySelector('#inv-low-only')?.addEventListener('change', (e) => { invLowOnly = e.target.checked; renderInventory(container); });
+    const invSearchEl = container.querySelector('#inv-search');
+    invSearchEl?.addEventListener('input', (e) => {
+        invSearch = e.target.value;
+        renderInventory(container);
+        const again = container.querySelector('#inv-search');
+        again?.focus();
+        again?.setSelectionRange(invSearch.length, invSearch.length);
+    });
+
+    container.querySelectorAll('[data-log-filter]').forEach(b => b.addEventListener('click', () => { invLogFilter = b.dataset.logFilter; renderInventory(container); }));
+    const invLogSearchEl = container.querySelector('#inv-log-search');
+    invLogSearchEl?.addEventListener('input', (e) => {
+        invLogSearch = e.target.value;
+        renderInventory(container);
+        const again = container.querySelector('#inv-log-search');
+        again?.focus();
+        again?.setSelectionRange(invLogSearch.length, invLogSearch.length);
+    });
+
+    container.querySelector('#btn-inv-new')?.addEventListener('click', () => openInventoryItemModal(null, () => renderInventory(container)));
+    container.querySelector('#btn-inv-excel')?.addEventListener('click', () => {
+        if (!allItems.length) return showToast('Almoxarifado vazio.', 'warning');
+        exportExcelOrCSV('almoxarifado_iad.xlsx', allItems.map(it => ({
+            Material: it.name,
+            Categoria: it.category,
+            Quantidade: it.qty,
+            Minimo: it.min_qty ?? 3,
+            Unidade: it.unit,
+            Localizacao: it.location || 'Almoxarifado IAD'
+        })));
+    });
+
+    container.querySelectorAll('[data-inv-edit]').forEach(b => b.addEventListener('click', () => {
+        const it = allItems.find(x => x.id === b.dataset.invEdit);
+        if (it) openInventoryItemModal(it, () => renderInventory(container));
+    }));
+
     container.querySelectorAll('[data-inv-move]').forEach(b => b.addEventListener('click', () => {
-        const it = (store.state.inventory || []).find(x => x.id === b.dataset.invMove);
+        const it = allItems.find(x => x.id === b.dataset.invMove);
         if (it) openInventoryMoveModal(it, b.dataset.dir, () => renderInventory(container));
     }));
 }
 
-function openInventoryItemModal(onSaved) {
+function openInventoryItemModal(existing, onSaved) {
     const modalRoot = document.getElementById('modal-root');
     modalRoot.innerHTML = `
         <div class="modal-backdrop active"><div class="modal-card">
-            <div class="modal-header"><h3>Novo Item de Almoxarifado</h3><button class="btn-icon" id="iv-close"><i class="fa-solid fa-xmark"></i></button></div>
+            <div class="modal-header"><h3>${existing ? 'Editar Material' : 'Novo Item de Almoxarifado'}</h3><button class="btn-icon" id="iv-close"><i class="fa-solid fa-xmark"></i></button></div>
             <form id="form-v2-inv" class="modal-body form-stack">
-                <div class="form-group"><label>Nome do Material *</label><input type="text" id="iv-name" class="input" required></div>
+                <div class="form-group"><label>Nome do Material *</label><input type="text" id="iv-name" class="input" value="${escapeHTML(existing?.name || '')}" required></div>
                 <div class="form-row">
-                    <div class="form-group"><label>Categoria</label><select id="iv-cat" class="input"><option value="expediente">Expediente</option><option value="copa">Copa</option><option value="eletronicos">Eletrônicos</option><option value="limpeza">Limpeza</option><option value="outros">Outros</option></select></div>
-                    <div class="form-group"><label>Unidade</label><input type="text" id="iv-unit" class="input" value="Unidade"></div>
+                    <div class="form-group"><label>Categoria</label><select id="iv-cat" class="input">
+                        ${['expediente', 'copa', 'eletronicos', 'limpeza', 'outros'].map(c => `<option value="${c}" ${existing?.category === c ? 'selected' : ''}>${c}</option>`).join('')}
+                    </select></div>
+                    <div class="form-group"><label>Unidade</label><input type="text" id="iv-unit" class="input" value="${escapeHTML(existing?.unit || 'Unidade')}"></div>
                 </div>
                 <div class="form-row">
-                    <div class="form-group"><label>Quantidade Inicial</label><input type="number" id="iv-qty" class="input" min="0" value="0"></div>
-                    <div class="form-group"><label>Estoque Mínimo (Alerta)</label><input type="number" id="iv-min" class="input" min="0" value="3"></div>
+                    <div class="form-group"><label>Quantidade ${existing ? 'Atual' : 'Inicial'}</label><input type="number" id="iv-qty" class="input" min="0" value="${existing?.qty ?? 0}" ${existing ? 'readonly' : ''}></div>
+                    <div class="form-group"><label>Estoque Mínimo (Alerta)</label><input type="number" id="iv-min" class="input" min="0" value="${existing?.min_qty ?? 3}"></div>
                 </div>
+                <div class="form-group"><label>Localização</label><input type="text" id="iv-loc" class="input" value="${escapeHTML(existing?.location || 'Almoxarifado IAD')}"></div>
                 <div class="modal-footer"><button type="button" class="btn btn-secondary" id="iv-cancel">Cancelar</button><button type="submit" class="btn btn-primary">Salvar Item</button></div>
             </form>
         </div></div>
@@ -599,18 +1226,18 @@ function openInventoryItemModal(onSaved) {
     modalRoot.querySelector('#form-v2-inv').addEventListener('submit', async (e) => {
         e.preventDefault();
         const item = {
-            id: generateId('inv'),
+            id: existing?.id || generateId('inv'),
             name: modalRoot.querySelector('#iv-name').value.trim(),
             category: modalRoot.querySelector('#iv-cat').value,
             unit: modalRoot.querySelector('#iv-unit').value.trim() || 'Unidade',
-            qty: parseInt(modalRoot.querySelector('#iv-qty').value, 10) || 0,
+            qty: existing ? existing.qty : (parseInt(modalRoot.querySelector('#iv-qty').value, 10) || 0),
             min_qty: parseInt(modalRoot.querySelector('#iv-min').value, 10) || 3,
-            location: 'Almoxarifado IAD',
+            location: modalRoot.querySelector('#iv-loc').value.trim() || 'Almoxarifado IAD',
             active: true,
             last_modified: new Date().toISOString()
         };
         await store.upsertRecord('v2_inventory', 'inventory', item);
-        showToast('Item adicionado ao almoxarifado!', 'success');
+        showToast(existing ? 'Material atualizado!' : 'Item adicionado ao almoxarifado!', 'success');
         close();
         onSaved();
     });
@@ -626,14 +1253,18 @@ function openInventoryMoveModal(item, dir, onSaved) {
                 <button class="btn-icon" id="im-close"><i class="fa-solid fa-xmark"></i></button>
             </div>
             <form id="form-v2-inv-move" class="modal-body form-stack">
-                <div class="info-note">Saldo atual: <strong>${item.qty} ${escapeHTML(item.unit || 'Unidade')}</strong></div>
+                <div class="info-note" id="im-preview">Saldo atual: <strong>${item.qty} ${escapeHTML(item.unit || 'Unidade')}</strong></div>
                 <div class="form-group">
                     <label>Quantidade *</label>
-                    <input type="number" id="im-qty" class="input" min="1" ${!isEntry && item.qty > 0 ? `max="${item.qty}"` : ''} value="1" required>
+                    <input type="number" id="im-qty" class="input" min="1" ${!isEntry ? `max="${Math.max(0, Number(item.qty))}"` : ''} value="1" required>
                 </div>
                 <div class="form-group">
-                    <label>Observação / Destino (Opcional)</label>
-                    <input type="text" id="im-notes" class="input" placeholder="Ex: Reposição PROINFRA ou Entrega Sala J01">
+                    <label>Quem retirou / Destino (Opcional)</label>
+                    <input type="text" id="im-dest" class="input" placeholder="Ex: Prof. João / Sala J01">
+                </div>
+                <div class="form-group">
+                    <label>Observação (Opcional)</label>
+                    <input type="text" id="im-notes" class="input" placeholder="Ex: Reposição PROINFRA">
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" id="im-cancel">Cancelar</button>
@@ -645,15 +1276,25 @@ function openInventoryMoveModal(item, dir, onSaved) {
     const close = () => { modalRoot.innerHTML = ''; };
     modalRoot.querySelector('#im-close').addEventListener('click', close);
     modalRoot.querySelector('#im-cancel').addEventListener('click', close);
+    modalRoot.querySelector('#im-qty').addEventListener('input', (e) => {
+        const val = parseInt(e.target.value, 10) || 0;
+        const next = Math.max(0, Number(item.qty) + (isEntry ? val : -val));
+        modalRoot.querySelector('#im-preview').innerHTML = `Saldo atual: <strong>${item.qty}</strong> → Novo saldo: <strong>${next} ${escapeHTML(item.unit || 'Unidade')}</strong>`;
+    });
     modalRoot.querySelector('#form-v2-inv-move').addEventListener('submit', async (e) => {
         e.preventDefault();
         const deltaAbs = parseInt(modalRoot.querySelector('#im-qty').value, 10);
         if (isNaN(deltaAbs) || deltaAbs <= 0) {
             return showToast('Informe uma quantidade válida maior que zero.', 'warning');
         }
+        if (!isEntry && deltaAbs > Number(item.qty)) {
+            return showToast(`Quantidade maior que o saldo atual (${item.qty}).`, 'warning');
+        }
         const delta = isEntry ? deltaAbs : -deltaAbs;
         const nextQty = Math.max(0, Number(item.qty) + delta);
-        const notes = modalRoot.querySelector('#im-notes').value.trim();
+        const dest = modalRoot.querySelector('#im-dest').value.trim();
+        const obs = modalRoot.querySelector('#im-notes').value.trim();
+        const notes = [dest ? `Destino/Retirada: ${dest}` : '', obs].filter(Boolean).join(' • ');
 
         await store.upsertRecord('v2_inventory', 'inventory', {
             ...item,
@@ -720,7 +1361,7 @@ export function renderContracts(container) {
                                 <td>${escapeHTML(c.number || '—')}</td>
                                 <td class="nowrap">${formatDateBR(c.validity_date)}</td>
                                 <td>${escapeHTML(c.responsible || '—')}<div class="text-xs text-muted">${c.alternate ? 'Supl.: ' + escapeHTML(c.alternate) : ''}</div></td>
-                                <td><span class="badge badge-beige">${escapeHTML(c.type || 'F')}</span></td>
+                                <td><span class="badge badge-neutral">${escapeHTML(c.type || 'F')}</span></td>
                                 <td>${seiLink ? `<a href="${escapeHTML(seiLink)}" target="_blank" rel="noopener" class="badge badge-info">SEI</a>` : escapeHTML(c.process_sei || '—')}</td>
                                 <td class="nowrap">
                                     <button class="btn-icon" data-ct-mail="${escapeHTML(c.id)}" title="Solicitar Renovação por E-mail"><i class="fa-solid fa-envelope"></i></button>
@@ -751,7 +1392,7 @@ export function renderContracts(container) {
         const subject = `Renovação de Contrato Nº ${c.number || ''} - ${c.company}`;
         const body = `Prezados,\n\nSolicitamos o envio da documentação necessária para renovação do contrato nº ${c.number || '____'}, referente ao processo ${c.process_sei || '____'}.\n\n1. Ofício manifestando concordância quanto à prorrogação;\n2. SICAF, TCU, CADIN, CNIA e Declaração art. 7º XXXIII CF;\n3. Contrato Social atualizado.\n\nAtenciosamente,\nSecretaria do IAD/UFJF`;
         const url = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(c.email || '')}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-        window.open(url, '_blank'); // Apenas 1 aba aberta!
+        window.open(url, '_blank');
     }));
 }
 

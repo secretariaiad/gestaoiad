@@ -1,21 +1,23 @@
 /**
- * Módulo Agenda Multi-Salas — Timeline Visual, Busca de Vagos, Grade Semanal,
- * Exceções de Aula, Importador CSV/Excel, Exportador .ICS e Sync Google Agenda.
+ * Módulo Agendamentos & Horários — Agenda Unificada de Eventos, Recorrência estilo Google Agenda,
+ * Turnos Oficiais (08–12 / 14–18 / 18–22), Busca de Salas Vagas, Grade Semanal,
+ * Importador CSV/Excel, Exportador .ICS e Sync Google Agenda Único (secretaria.iad@ufjf.br).
  */
 
 import { store } from '../services/store.js';
 import {
-    GOOGLE_CALENDAR_THEMES,
+    UNIFIED_GOOGLE_CALENDAR,
     buildICSContent,
     checkBookingConflicts,
     computeFreeSlotsForDate,
     downloadICS,
+    generateRecurrenceDates,
     getEffectiveClassesForDate,
-    resolveGoogleCalendarInfo,
+    resolveEventVisualKind,
     triggerGoogleCalendarSync
 } from '../services/calendar-sync.js';
 import { IAD_DEPARTMENTS } from '../data/iad-organs-seed.js';
-import { PERIOD_TIMES } from '../data/default-settings-seed.js';
+import { PERIOD_TIMES, SHIFT_SHORTCUTS } from '../data/default-settings-seed.js';
 import {
     addDaysISO,
     escapeHTML,
@@ -28,11 +30,10 @@ import {
 } from '../utils/dom.js';
 
 const uiState = {
-    activeTab: 'timeline', // 'timeline' | 'vagos' | 'grade' | 'reservas'
+    activeTab: 'timeline', // 'timeline' | 'vagos' | 'reservas'
     selectedDate: getLocalISODate(),
     timelineMode: 'day', // 'day' | 'week'
     blockFilter: '',
-    specialOnly: false,
     gradeDept: 'Todas',
     gradeDay: getDayOfWeekPT(getLocalISODate()) === 'Domingo' ? 'Segunda' : getDayOfWeekPT(getLocalISODate()),
     vagosRoomFilter: ''
@@ -51,49 +52,44 @@ export function renderAgenda(container, options = {}) {
     container.innerHTML = `
         <div class="view-header">
             <div>
-                <span class="eyebrow-tag"><i class="fa-solid fa-calendar-days"></i> Espaços do IAD • Semestre ${escapeHTML(activeSem?.title || 'Atual')}</span>
-                <h1>Agenda Multi-Salas & Horários</h1>
-                <p class="subtitle">Consulte disponibilidade em tempo real, aulas regulares, espaços especiais e solicite reservas.</p>
+                <span class="eyebrow-tag"><i class="fa-solid fa-calendar-check"></i> Espaços do IAD • Semestre ${escapeHTML(activeSem?.title || 'Atual')}</span>
+                <h1>${isAdmin ? 'Agendamentos & Eventos' : 'Salas Vagas & Agenda'}</h1>
+                <p class="subtitle">Consulte salas vagas, visualize a timeline das 08h às 22h e agende aulas semanais ou eventos pontuais/recorrentes.</p>
             </div>
             <div class="header-actions">
                 <button class="btn btn-secondary" id="btn-export-ics" title="Exportar agenda e grade do semestre para .ics">
                     <i class="fa-solid fa-file-export"></i> Exportar .ICS
                 </button>
                 ${isAdmin ? `
-                <button class="btn btn-secondary" id="btn-import-grade" title="Importar grade semanal via CSV ou Excel">
-                    <i class="fa-solid fa-file-import"></i> Importar Grade
-                </button>
-                <button class="btn btn-secondary" id="btn-sync-gcal" title="Sincronizar com os 4 calendários Google Agenda">
+                <button class="btn btn-secondary" id="btn-sync-gcal" title="Sincronizar com Google Agenda (${escapeHTML(UNIFIED_GOOGLE_CALENDAR.email)})">
                     <i class="fa-brands fa-google"></i> Sincronizar Google Agenda
                 </button>
                 ` : ''}
                 ${isLogged ? `
                 <button class="btn btn-primary" id="btn-new-booking">
-                    <i class="fa-solid fa-calendar-plus"></i> Solicitar Reserva
+                    <i class="fa-solid fa-calendar-plus"></i> ${isAdmin ? 'Novo Evento / Aula' : 'Solicitar Agendamento'}
                 </button>
                 ` : ''}
             </div>
         </div>
 
         <div class="calendar-legend-strip mb-md">
-            <span class="legend-chip"><span class="dot dot-aulas"></span> ${GOOGLE_CALENDAR_THEMES.aulas.label}</span>
-            <span class="legend-chip"><span class="dot dot-reservas"></span> ${GOOGLE_CALENDAR_THEMES.reservas.label}</span>
-            <span class="legend-chip"><span class="dot dot-especiais"></span> ${GOOGLE_CALENDAR_THEMES.especiais.label}</span>
-            <span class="legend-chip"><span class="dot dot-reunioes"></span> ${GOOGLE_CALENDAR_THEMES.reunioes.label}</span>
+            <span class="legend-chip"><span class="dot dot-aulas"></span> Aula (Semanal)</span>
+            <span class="legend-chip"><span class="dot dot-eventos"></span> Evento / Reserva</span>
+            <span class="legend-chip"><span class="dot dot-reunioes"></span> Reunião</span>
+            <span class="legend-chip"><span class="dot dot-pendente"></span> Pendente</span>
+            <span class="legend-chip text-muted"><i class="fa-brands fa-google"></i> Agenda única: <strong>${escapeHTML(UNIFIED_GOOGLE_CALENDAR.email)}</strong></span>
         </div>
 
         <div class="tabs-bar mb-lg">
             <button class="tab-pill ${uiState.activeTab === 'timeline' ? 'active' : ''}" data-agenda-tab="timeline">
-                <i class="fa-solid fa-timeline"></i> Timeline Multi-Salas
+                <i class="fa-solid fa-timeline"></i> Timeline (08h–22h)
             </button>
             <button class="tab-pill ${uiState.activeTab === 'vagos' ? 'active' : ''}" data-agenda-tab="vagos">
-                <i class="fa-solid fa-magnifying-glass-location"></i> Buscar Salas Vagas
-            </button>
-            <button class="tab-pill ${uiState.activeTab === 'grade' ? 'active' : ''}" data-agenda-tab="grade">
-                <i class="fa-solid fa-chalkboard-user"></i> Grade Semanal (${(s.classes || []).length})
+                <i class="fa-solid fa-magnifying-glass-location"></i> Salas Vagas
             </button>
             <button class="tab-pill ${uiState.activeTab === 'reservas' ? 'active' : ''}" data-agenda-tab="reservas">
-                <i class="fa-solid fa-list-check"></i> Reservas & Eventos (${(s.bookings || []).filter(b => b.status !== 'cancelado').length})
+                <i class="fa-solid fa-list-check"></i> Eventos & Reservas (${(s.bookings || []).filter(b => b.status !== 'cancelado').length})
             </button>
         </div>
 
@@ -108,7 +104,7 @@ export function renderAgenda(container, options = {}) {
     });
 
     container.querySelector('#btn-new-booking')?.addEventListener('click', () => {
-        openBookingModal({}, () => renderAgenda(container));
+        openBookingModal({ booking_date: uiState.selectedDate }, () => renderAgenda(container));
     });
 
     container.querySelector('#btn-export-ics')?.addEventListener('click', () => {
@@ -122,10 +118,6 @@ export function renderAgenda(container, options = {}) {
         showToast('Arquivo .ICS gerado com datas do semestre ativo!', 'success');
     });
 
-    container.querySelector('#btn-import-grade')?.addEventListener('click', () => {
-        openGradeImportModal(() => renderAgenda(container));
-    });
-
     container.querySelector('#btn-sync-gcal')?.addEventListener('click', async () => {
         const btn = container.querySelector('#btn-sync-gcal');
         btn.disabled = true;
@@ -134,14 +126,14 @@ export function renderAgenda(container, options = {}) {
         if (res.skipped) {
             btn.disabled = false;
             btn.innerHTML = '<i class="fa-brands fa-google"></i> Sincronizar Google Agenda';
-            showToast('Configure a URL do Web App Google Agenda em Sistema → Configurações.', 'warning');
+            showToast('Configure a URL do Web App Google Agenda em Secretaria → Configurações.', 'warning');
             return;
         }
         const resClasses = await triggerGoogleCalendarSync({ action: 'sync_classes' }, s.settings);
         btn.disabled = false;
         btn.innerHTML = '<i class="fa-brands fa-google"></i> Sincronizar Google Agenda';
         if (res.ok || resClasses.ok) {
-            showToast('Sincronização com os 4 calendários Google Agenda disparada!', 'success');
+            showToast(`Sincronização enviada para ${UNIFIED_GOOGLE_CALENDAR.email}!`, 'success');
         } else {
             showToast(`Aviso na sincronização: ${res.error || 'verifique a URL do Apps Script'}`, 'error');
         }
@@ -152,11 +144,54 @@ export function renderAgenda(container, options = {}) {
         renderTimelineTab(contentEl, reservableRooms, blocks, () => renderAgenda(container));
     } else if (uiState.activeTab === 'vagos') {
         renderVagosTab(contentEl, reservableRooms, () => renderAgenda(container));
-    } else if (uiState.activeTab === 'grade') {
-        renderGradeTab(contentEl, () => renderAgenda(container));
     } else {
         renderReservasTab(contentEl, () => renderAgenda(container));
     }
+}
+
+export function renderHorarios(container) {
+    const s = store.state;
+    const isAdmin = s.isAdmin;
+    const activeSem = store.getActiveSemester();
+
+    container.innerHTML = `
+        <div class="view-header">
+            <div>
+                <span class="eyebrow-tag"><i class="fa-solid fa-clock"></i> Grade Semestral • Turnos 08–12 / 14–18 / 18–22</span>
+                <h1>Horários & Grade de Aulas</h1>
+                <p class="subtitle">Organização por turnos oficiais (Manhã 08h–12h, Tarde 14h–18h, Noite 18h–22h) no semestre ${escapeHTML(activeSem?.title || 'Atual')}.</p>
+            </div>
+            <div class="header-actions">
+                <button class="btn btn-secondary" id="hor-export-ics"><i class="fa-solid fa-file-export"></i> Exportar .ICS</button>
+                ${isAdmin ? `
+                <button class="btn btn-secondary" id="hor-import-btn"><i class="fa-solid fa-file-import"></i> Importar CSV / Excel</button>
+                <button class="btn btn-primary" id="hor-new-class"><i class="fa-solid fa-plus"></i> Nova Aula (15 semanas)</button>
+                ` : ''}
+            </div>
+        </div>
+        <div id="horarios-body"></div>
+    `;
+
+    container.querySelector('#hor-export-ics')?.addEventListener('click', () => {
+        const ics = buildICSContent({
+            bookings: s.bookings || [],
+            classes: s.classes || [],
+            classExceptions: s.classExceptions || [],
+            semester: activeSem
+        });
+        downloadICS(`horarios-iad-${activeSem?.title || 'ufjf'}.ics`, ics);
+        showToast('Arquivo .ICS gerado!', 'success');
+    });
+
+    container.querySelector('#hor-import-btn')?.addEventListener('click', () => {
+        openGradeImportModal(() => renderHorarios(container));
+    });
+
+    container.querySelector('#hor-new-class')?.addEventListener('click', () => {
+        openBookingModal({ event_category: 'aula' }, () => renderHorarios(container));
+    });
+
+    renderGradeTab(container.querySelector('#horarios-body'), () => renderHorarios(container));
 }
 
 function renderTimelineTab(target, reservableRooms, blocks, onRefresh) {
@@ -167,10 +202,10 @@ function renderTimelineTab(target, reservableRooms, blocks, onRefresh) {
     const isHoliday = holidays.includes(uiState.selectedDate);
 
     const filteredRooms = reservableRooms
-        .filter(r => !uiState.blockFilter || r.block === uiState.blockFilter)
-        .filter(r => !uiState.specialOnly || r.is_special_space);
+        .filter(r => !uiState.blockFilter || r.block === uiState.blockFilter);
 
-    const HOURS = Array.from({ length: 16 }, (_, i) => i + 7); // 07h .. 22h
+    // Turnos oficiais: 08:00 até 22:00 (14 faixas de 1h: 08h..21h)
+    const HOURS = Array.from({ length: 14 }, (_, i) => i + 8);
 
     const dayName = getDayOfWeekPT(uiState.selectedDate);
     const classesToday = getEffectiveClassesForDate(uiState.selectedDate, s);
@@ -204,12 +239,6 @@ function renderTimelineTab(target, reservableRooms, blocks, onRefresh) {
                         <button class="seg-btn ${uiState.timelineMode === 'week' ? 'active' : ''}" data-tl-mode="week">Semana</button>
                     </div>
                 </div>
-                <div class="filter-group">
-                    <label class="checkbox-inline">
-                        <input type="checkbox" id="tl-special" ${uiState.specialOnly ? 'checked' : ''}>
-                        <span>Apenas Espaços Especiais</span>
-                    </label>
-                </div>
             </div>
         </div>
 
@@ -223,13 +252,13 @@ function renderTimelineTab(target, reservableRooms, blocks, onRefresh) {
         <div class="card">
             <div class="card-header">
                 <h3><i class="fa-solid fa-grip-lines"></i> ${escapeHTML(dayName)}, ${formatDateBR(uiState.selectedDate)} — ${filteredRooms.length} espaços exibidos</h3>
-                ${isLogged ? '<span class="text-xs text-muted">Clique em uma linha de sala para solicitar reserva</span>' : '<span class="text-xs text-muted">Faça login para solicitar reservas</span>'}
+                ${isLogged ? '<span class="text-xs text-muted">Clique em uma linha de sala para agendar evento</span>' : '<span class="text-xs text-muted">Faça login para solicitar agendamentos</span>'}
             </div>
             <div class="timeline-scroll">
-                <div class="timeline-grid" style="min-width: 980px;">
+                <div class="timeline-grid" style="min-width: 920px;">
                     <div class="timeline-header-row">
                         <div class="timeline-room-col">Espaço</div>
-                        <div class="timeline-hours-track">
+                        <div class="timeline-hours-track timeline-hours-14">
                             ${HOURS.map(h => `<div class="timeline-hour-cell">${String(h).padStart(2, '0')}h</div>`).join('')}
                         </div>
                     </div>
@@ -245,16 +274,13 @@ function renderTimelineTab(target, reservableRooms, blocks, onRefresh) {
                                 sub: c.professor,
                                 kind: 'aulas'
                             })),
-                            ...roomBookings.map(b => {
-                                const cal = resolveGoogleCalendarInfo(b, s.rooms);
-                                return {
-                                    start: b.start_time,
-                                    end: b.end_time,
-                                    title: b.title,
-                                    sub: b.requester_name,
-                                    kind: b.status === 'pendente' ? 'pendente' : cal.key
-                                };
-                            })
+                            ...roomBookings.map(b => ({
+                                start: b.start_time,
+                                end: b.end_time,
+                                title: b.title,
+                                sub: b.requester_name,
+                                kind: resolveEventVisualKind(b)
+                            }))
                         ];
 
                         return `
@@ -262,11 +288,10 @@ function renderTimelineTab(target, reservableRooms, blocks, onRefresh) {
                                 <div class="timeline-room-col">
                                     <div class="room-code-line">
                                         <strong>${escapeHTML(room.code)}</strong>
-                                        ${room.is_special_space ? '<span class="tag-special" title="Espaço Especial">★</span>' : ''}
                                     </div>
                                     <span class="room-sub">${escapeHTML(room.old_name || room.category)}</span>
                                 </div>
-                                <div class="timeline-hours-track">
+                                <div class="timeline-hours-track timeline-hours-14">
                                     ${HOURS.map(() => '<div class="timeline-slot-bg"></div>').join('')}
                                     ${events.map(ev => renderTimelineBlock(ev)).join('')}
                                 </div>
@@ -298,10 +323,6 @@ function renderTimelineTab(target, reservableRooms, blocks, onRefresh) {
         uiState.blockFilter = e.target.value;
         renderTimelineTab(target, reservableRooms, blocks, onRefresh);
     });
-    target.querySelector('#tl-special')?.addEventListener('change', (e) => {
-        uiState.specialOnly = e.target.checked;
-        renderTimelineTab(target, reservableRooms, blocks, onRefresh);
-    });
     target.querySelectorAll('[data-tl-mode]').forEach(btn => {
         btn.addEventListener('click', () => {
             uiState.timelineMode = btn.dataset.tlMode;
@@ -319,14 +340,15 @@ function renderTimelineTab(target, reservableRooms, blocks, onRefresh) {
 }
 
 function renderTimelineBlock(ev) {
-    const dayStart = 7 * 60;
-    const totalSpan = 16 * 60; // 07:00 -> 23:00
+    const dayStart = 8 * 60;
+    const dayEnd = 22 * 60;
+    const totalSpan = 14 * 60; // 08:00 -> 22:00
     const sMin = Math.max(dayStart, toMinutes(ev.start));
-    const eMin = Math.min(23 * 60, toMinutes(ev.end));
+    const eMin = Math.min(dayEnd, toMinutes(ev.end));
     if (Number.isNaN(sMin) || Number.isNaN(eMin) || eMin <= sMin) return '';
 
     const leftPct = ((sMin - dayStart) / totalSpan) * 100;
-    const widthPct = Math.max(2.2, ((eMin - sMin) / totalSpan) * 100);
+    const widthPct = Math.max(2.5, ((eMin - sMin) / totalSpan) * 100);
     return `
         <div class="timeline-block tl-${escapeHTML(ev.kind)}"
              style="left: ${leftPct.toFixed(2)}%; width: ${widthPct.toFixed(2)}%;"
@@ -425,7 +447,7 @@ function renderVagosTab(target, reservableRooms, onRefresh) {
                             <span class="badge badge-charcoal">${escapeHTML(r.room.code)}</span>
                             <strong>${escapeHTML(r.room.old_name || r.room.category)}</strong>
                         </div>
-                        ${r.room.is_special_space ? '<span class="badge badge-terracotta">Espaço Especial</span>' : `<span class="text-xs text-muted">${escapeHTML(r.room.block)}</span>`}
+                        <span class="text-xs text-muted">${escapeHTML(r.room.block)}</span>
                     </div>
                     <div class="vago-slots">
                         ${r.free.map(slot => `
@@ -433,9 +455,9 @@ function renderVagosTab(target, reservableRooms, onRefresh) {
                                 data-slot-room="${escapeHTML(r.room.code)}"
                                 data-slot-start="${escapeHTML(slot.start)}"
                                 data-slot-end="${escapeHTML(slot.end)}"
-                                ${!isLogged ? 'disabled title="Faça login para reservar"' : ''}>
+                                ${!isLogged ? 'disabled title="Faça login para agendar"' : ''}>
                                 <span><i class="fa-regular fa-circle-check"></i> ${escapeHTML(slot.start)} – ${escapeHTML(slot.end)}</span>
-                                ${isLogged ? '<span class="slot-cta">Reservar</span>' : ''}
+                                ${isLogged ? '<span class="slot-cta">Agendar</span>' : ''}
                             </button>
                         `).join('')}
                     </div>
@@ -488,6 +510,12 @@ function renderGradeTab(target, onRefresh) {
 
     const deptFilters = ['Todas', ...IAD_DEPARTMENTS.filter(d => d.startsWith('Departamento'))];
 
+    const byShift = [
+        { key: 'Manhã', label: 'Manhã (08:00 – 12:00)', items: classes.filter(c => c.period === 'Manhã' || toMinutes(c.start_time) < 12 * 60) },
+        { key: 'Tarde', label: 'Tarde (14:00 – 18:00)', items: classes.filter(c => c.period === 'Tarde' || (toMinutes(c.start_time) >= 12 * 60 && toMinutes(c.start_time) < 18 * 60)) },
+        { key: 'Noite', label: 'Noite (18:00 – 22:00)', items: classes.filter(c => c.period === 'Noite' || toMinutes(c.start_time) >= 18 * 60) }
+    ];
+
     target.innerHTML = `
         <div class="card mb-md">
             <div class="card-body">
@@ -510,38 +538,41 @@ function renderGradeTab(target, onRefresh) {
         <div class="card">
             <div class="card-header">
                 <h3><i class="fa-solid fa-chalkboard"></i> Aulas de ${escapeHTML(uiState.gradeDay)} — Semestre ${escapeHTML(activeSem?.title || '')}</h3>
+                <span class="badge badge-neutral">${classes.length} aula(s)</span>
             </div>
             <div class="card-body">
                 ${classes.length === 0 ? `
                     <div class="empty-muted p-lg">
                         Nenhuma aula cadastrada para ${escapeHTML(uiState.gradeDay)} neste filtro.
-                        ${isAdmin ? ' Use "Nova Aula na Grade" ou "Importar Grade" para alimentar o semestre.' : ''}
+                        ${isAdmin ? ' Use "Nova Aula na Grade", "Importar CSV / Excel" ou crie um evento tipo "Aula (Semanal)" em Agendamentos.' : ''}
                     </div>
-                ` : `
-                    <div class="classes-grid">
-                        ${classes.map(c => `
-                            <div class="class-card">
-                                <div class="class-card-top">
-                                    <span class="badge badge-charcoal">${escapeHTML(c.room_code)}</span>
-                                    <span class="badge badge-amber">${escapeHTML(c.start_time)} – ${escapeHTML(c.end_time)}</span>
-                                    <span class="text-xs text-muted">${escapeHTML(c.period || '')}</span>
+                ` : byShift.filter(sh => sh.items.length > 0).map(sh => `
+                    <div class="mb-md">
+                        <div class="shift-section-title"><i class="fa-regular fa-clock"></i> ${escapeHTML(sh.label)}</div>
+                        <div class="classes-grid">
+                            ${sh.items.map(c => `
+                                <div class="class-card">
+                                    <div class="class-card-top">
+                                        <span class="badge badge-charcoal">${escapeHTML(c.room_code)}</span>
+                                        <span class="badge badge-amber">${escapeHTML(c.start_time)} – ${escapeHTML(c.end_time)}</span>
+                                    </div>
+                                    <h4>${escapeHTML(c.subject)}</h4>
+                                    <p class="text-sm"><i class="fa-solid fa-user-tie"></i> ${escapeHTML(c.professor || 'Docente a definir')}</p>
+                                    <p class="text-xs text-muted">${escapeHTML(c.department || '')} ${c.course ? '• ' + escapeHTML(c.course) : ''}</p>
+                                    ${isAdmin ? `
+                                    <div class="class-card-actions">
+                                        <button class="btn btn-xs btn-secondary" data-liberar-class="${escapeHTML(c.id)}" title="Liberar sala em uma data específica (feriado/cancelamento)">
+                                            <i class="fa-solid fa-calendar-minus"></i> Liberar Data
+                                        </button>
+                                        <button class="btn-icon" data-edit-class="${escapeHTML(c.id)}" title="Editar"><i class="fa-solid fa-pen"></i></button>
+                                        <button class="btn-icon text-danger" data-del-class="${escapeHTML(c.id)}" title="Excluir"><i class="fa-solid fa-trash"></i></button>
+                                    </div>
+                                    ` : ''}
                                 </div>
-                                <h4>${escapeHTML(c.subject)}</h4>
-                                <p class="text-sm"><i class="fa-solid fa-user-tie"></i> ${escapeHTML(c.professor || 'Docente a definir')}</p>
-                                <p class="text-xs text-muted">${escapeHTML(c.department || '')} ${c.course ? '• ' + escapeHTML(c.course) : ''}</p>
-                                ${isAdmin ? `
-                                <div class="class-card-actions">
-                                    <button class="btn btn-xs btn-secondary" data-liberar-class="${escapeHTML(c.id)}" title="Liberar sala em uma data específica (feriado/cancelamento)">
-                                        <i class="fa-solid fa-calendar-minus"></i> Liberar Data
-                                    </button>
-                                    <button class="btn-icon" data-edit-class="${escapeHTML(c.id)}" title="Editar"><i class="fa-solid fa-pen"></i></button>
-                                    <button class="btn-icon text-danger" data-del-class="${escapeHTML(c.id)}" title="Excluir"><i class="fa-solid fa-trash"></i></button>
-                                </div>
-                                ` : ''}
-                            </div>
-                        `).join('')}
+                            `).join('')}
+                        </div>
                     </div>
-                `}
+                `).join('')}
             </div>
         </div>
     `;
@@ -594,28 +625,29 @@ function renderReservasTab(target, onRefresh) {
     target.innerHTML = `
         <div class="card">
             <div class="card-header">
-                <h3><i class="fa-solid fa-calendar-check"></i> Reservas Pontuais, Espaços Especiais e Eventos</h3>
+                <h3><i class="fa-solid fa-calendar-check"></i> Eventos & Reservas Agendadas</h3>
+                <span class="text-xs text-muted">Google Agenda única: ${escapeHTML(UNIFIED_GOOGLE_CALENDAR.email)}</span>
             </div>
             <div class="card-body">
-                ${list.length === 0 ? '<p class="empty-muted">Nenhuma reserva cadastrada.</p>' : `
+                ${list.length === 0 ? '<p class="empty-muted">Nenhum evento ou reserva cadastrado.</p>' : `
                 <div class="table-wrap"><table class="data-table">
                     <thead>
                         <tr>
-                            <th>Data</th><th>Horário</th><th>Sala</th><th>Finalidade</th><th>Solicitante</th><th>Calendário Google</th><th>Status</th>
+                            <th>Data</th><th>Horário</th><th>Sala</th><th>Evento / Finalidade</th><th>Responsável</th><th>Tipo</th><th>Status</th>
                             ${isAdmin ? '<th>Ações</th>' : ''}
                         </tr>
                     </thead>
                     <tbody>
                         ${list.map(b => {
-                            const cal = resolveGoogleCalendarInfo(b, s.rooms);
+                            const catLabel = b.event_category === 'reuniao_orgao' ? 'Reunião' : (b.event_category === 'evento_institucional' ? 'Evento Inst.' : 'Evento / Reserva');
                             return `
                             <tr>
                                 <td class="nowrap"><strong>${formatDateBR(b.booking_date)}</strong></td>
                                 <td class="nowrap">${escapeHTML(b.start_time)} – ${escapeHTML(b.end_time)}</td>
                                 <td><span class="badge badge-charcoal">${escapeHTML(b.room_code)}</span></td>
-                                <td><strong>${escapeHTML(b.title)}</strong>${b.recurrence_group_id ? ' <span class="badge badge-beige" title="Série recorrente">Série</span>' : ''}</td>
+                                <td><strong>${escapeHTML(b.title)}</strong>${b.recurrence_group_id ? ' <span class="badge badge-orange" title="Série recorrente">Recorrente</span>' : ''}</td>
                                 <td>${escapeHTML(b.requester_name)}</td>
-                                <td><span class="text-xs">${escapeHTML(cal.label.replace('IAD — ', ''))}</span></td>
+                                <td><span class="text-xs">${escapeHTML(catLabel)}</span></td>
                                 <td><span class="badge ${b.status === 'confirmado' ? 'badge-success' : (b.status === 'pendente' ? 'badge-amber' : 'badge-danger')}">${escapeHTML(b.status)}</span></td>
                                 ${isAdmin ? `
                                 <td class="nowrap">
@@ -623,7 +655,8 @@ function renderReservasTab(target, onRefresh) {
                                         <button class="btn-icon text-success" data-approve-bk="${escapeHTML(b.id)}" title="Aprovar"><i class="fa-solid fa-circle-check"></i></button>
                                         <button class="btn-icon text-danger" data-reject-bk="${escapeHTML(b.id)}" title="Rejeitar"><i class="fa-solid fa-circle-xmark"></i></button>
                                     ` : ''}
-                                    <button class="btn-icon text-danger" data-cancel-bk="${escapeHTML(b.id)}" title="Cancelar"><i class="fa-solid fa-ban"></i></button>
+                                    <button class="btn-icon text-danger" data-cancel-bk="${escapeHTML(b.id)}" title="Cancelar este evento"><i class="fa-solid fa-ban"></i></button>
+                                    ${b.recurrence_group_id ? `<button class="btn btn-xs btn-ghost text-danger" data-cancel-series="${escapeHTML(b.recurrence_group_id)}" title="Cancelar toda a série recorrente">Cancelar Série</button>` : ''}
                                 </td>` : ''}
                             </tr>`;
                         }).join('')}
@@ -644,7 +677,7 @@ function renderReservasTab(target, onRefresh) {
                 updated_at: new Date().toISOString()
             });
             await triggerGoogleCalendarSync({ action: 'upsert', id: b.id, type: 'booking' }, s.settings);
-            showToast('Reserva confirmada!', 'success');
+            showToast('Evento confirmado!', 'success');
             onRefresh();
         });
     });
@@ -659,33 +692,50 @@ function renderReservasTab(target, onRefresh) {
                 updated_at: new Date().toISOString()
             });
             await triggerGoogleCalendarSync({ action: 'delete', id: b.id, type: 'booking' }, s.settings);
-            showToast('Reserva rejeitada.', 'info');
+            showToast('Solicitação rejeitada.', 'info');
             onRefresh();
         });
     });
 
     target.querySelectorAll('[data-cancel-bk]').forEach(btn => {
         btn.addEventListener('click', async () => {
-            if (!confirm('Cancelar esta reserva na agenda?')) return;
+            if (!confirm('Cancelar este evento na agenda?')) return;
             await store.softDeleteRecord('v2_bookings', 'bookings', btn.dataset.cancelBk, {
                 status: 'cancelado',
                 updated_at: new Date().toISOString()
             });
             await triggerGoogleCalendarSync({ action: 'delete', id: btn.dataset.cancelBk, type: 'booking' }, s.settings);
-            showToast('Reserva cancelada.', 'info');
+            showToast('Evento cancelado.', 'info');
+            onRefresh();
+        });
+    });
+
+    target.querySelectorAll('[data-cancel-series]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            const gid = btn.dataset.cancelSeries;
+            const series = (s.bookings || []).filter(b => b.recurrence_group_id === gid && b.status !== 'cancelado');
+            if (!series.length || !confirm(`Cancelar todos os ${series.length} eventos desta série recorrente?`)) return;
+            for (const item of series) {
+                await store.softDeleteRecord('v2_bookings', 'bookings', item.id, {
+                    status: 'cancelado',
+                    updated_at: new Date().toISOString()
+                });
+            }
+            await triggerGoogleCalendarSync({ action: 'reconcile' }, s.settings);
+            showToast(`Série cancelada (${series.length} eventos).`, 'info');
             onRefresh();
         });
     });
 }
 
 // ----------------------------------------------------------------------------
-// MODAIS DE RESERVA, AULA, EXCEÇÃO E IMPORTAÇÃO
+// MODAL UNIFICADO DE EVENTOS (AULA 15 SEMANAS / EVENTO / REUNIÃO + RECORRÊNCIA)
 // ----------------------------------------------------------------------------
 
 export function openBookingModal(prefill = {}, onSaved = () => {}) {
     const user = store.state.sessionUser;
     if (!user) {
-        showToast('Faça login para solicitar uma reserva de sala.', 'warning');
+        showToast('Faça login para solicitar um agendamento de sala.', 'warning');
         return;
     }
 
@@ -693,38 +743,51 @@ export function openBookingModal(prefill = {}, onSaved = () => {}) {
     const isAdmin = s.isAdmin;
     const reservableRooms = (s.rooms || []).filter(r => r.active !== false && r.reservavel !== false);
     const defaultDate = prefill.booking_date || getLocalISODate();
+    const initialCat = prefill.event_category || 'reserva_pontual';
+    const initialRecMode = initialCat === 'aula' ? 'weekly_15' : 'none';
+    const weekDayOptions = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+    const defaultDow = getDayOfWeekPT(defaultDate);
 
     const modalRoot = document.getElementById('modal-root');
     modalRoot.innerHTML = `
         <div class="modal-backdrop active" id="modal-booking">
             <div class="modal-card modal-lg">
                 <div class="modal-header">
-                    <h3><i class="fa-solid fa-calendar-plus"></i> ${isAdmin ? 'Novo Agendamento / Reserva' : 'Solicitar Reserva de Sala'}</h3>
+                    <h3><i class="fa-solid fa-calendar-plus"></i> ${isAdmin ? 'Novo Evento / Aula / Reserva' : 'Solicitar Agendamento de Sala'}</h3>
                     <button class="btn-icon" id="close-booking-modal"><i class="fa-solid fa-xmark"></i></button>
                 </div>
                 <form id="form-v2-booking" class="modal-body form-stack">
                     <div class="form-row">
                         <div class="form-group">
-                            <label>Sala / Espaço *</label>
-                            <select id="bk-room" class="input" required>
-                                <option value="">Selecione...</option>
-                                ${reservableRooms.map(r => `<option value="${escapeHTML(r.code)}" ${prefill.room_code === r.code ? 'selected' : ''}>${escapeHTML(r.code)} — ${escapeHTML(r.old_name || r.category)}${r.is_special_space ? ' ★' : ''}</option>`).join('')}
+                            <label>Tipo de Evento *</label>
+                            <select id="bk-category" class="input" required>
+                                <option value="reserva_pontual" ${initialCat === 'reserva_pontual' ? 'selected' : ''}>Evento / Reserva</option>
+                                ${isAdmin ? `<option value="aula" ${initialCat === 'aula' ? 'selected' : ''}>Aula (Semanal — 15 semanas / Grade)</option>` : ''}
+                                <option value="reuniao_orgao" ${initialCat === 'reuniao_orgao' ? 'selected' : ''}>Reunião (Colegiado, NDE, Depto, Conselho)</option>
+                                <option value="evento_institucional" ${initialCat === 'evento_institucional' ? 'selected' : ''}>Evento Institucional</option>
                             </select>
                         </div>
                         <div class="form-group">
-                            <label>Categoria do Evento *</label>
-                            <select id="bk-category" class="input" required>
-                                <option value="reserva_pontual">Reserva Pontual (Aula extra, banca, estudo)</option>
-                                <option value="espaco_especial">Espaço Especial (Auditório, Galeria, Estúdio, Cinema)</option>
-                                <option value="reuniao_orgao">Reunião de Órgão (Colegiado, NDE, Depto, Conselho)</option>
-                                <option value="evento_institucional">Evento Institucional do IAD</option>
+                            <label>Sala / Espaço *</label>
+                            <select id="bk-room" class="input" required>
+                                <option value="">Selecione...</option>
+                                ${reservableRooms.map(r => `<option value="${escapeHTML(r.code)}" ${prefill.room_code === r.code ? 'selected' : ''}>${escapeHTML(r.code)} — ${escapeHTML(r.old_name || r.category)}</option>`).join('')}
                             </select>
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label>Atalhos de Turno / Duração (2h ou 4h)</label>
+                        <div class="flex-row flex-wrap gap-xs">
+                            ${SHIFT_SHORTCUTS.map(sh => `
+                                <button type="button" class="chip-filter" data-shift-start="${sh.start}" data-shift-end="${sh.end}">${escapeHTML(sh.label)}</button>
+                            `).join('')}
                         </div>
                     </div>
 
                     <div class="form-row">
                         <div class="form-group">
-                            <label>Data *</label>
+                            <label>Data de Início *</label>
                             <input type="date" id="bk-date" class="input" value="${defaultDate}" ${isAdmin ? '' : `min="${getLocalISODate()}"`} required>
                         </div>
                         <div class="form-group">
@@ -733,17 +796,35 @@ export function openBookingModal(prefill = {}, onSaved = () => {}) {
                         </div>
                         <div class="form-group">
                             <label>Término *</label>
-                            <input type="time" id="bk-end" class="input" value="${prefill.end_time || '16:00'}" required>
+                            <input type="time" id="bk-end" class="input" value="${prefill.end_time || '18:00'}" required>
                         </div>
                     </div>
 
                     <div class="form-row">
                         <div class="form-group">
-                            <label>Título / Finalidade *</label>
-                            <input type="text" id="bk-title" class="input" value="${escapeHTML(prefill.title || '')}" placeholder="Ex: Banca de TCC, Ensaio, Reunião de Colegiado..." required>
+                            <label>Título / Disciplina / Finalidade *</label>
+                            <input type="text" id="bk-title" class="input" value="${escapeHTML(prefill.title || '')}" placeholder="Ex: Desenho de Observação I, Banca de TCC, Reunião..." required>
                         </div>
                         <div class="form-group">
-                            <label>Órgão Vinculado (Opcional)</label>
+                            <label>Responsável / Docente / Solicitante *</label>
+                            <input type="text" id="bk-resp" class="input" value="${escapeHTML(prefill.requester_name || user.nome || user.name || '')}" required>
+                        </div>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label>Repetição (estilo Google Agenda)</label>
+                            <select id="bk-rec-mode" class="input">
+                                <option value="none" ${initialRecMode === 'none' ? 'selected' : ''}>Não se repete (Eventual / Pontual)</option>
+                                <option value="weekly_15" ${initialRecMode === 'weekly_15' ? 'selected' : ''}>Semanalmente — 15 semanas (Semestre / Aula)</option>
+                                <option value="weekly_custom">Semanalmente — personalizar nº de semanas ou data final</option>
+                                <option value="biweekly">Quinzenalmente</option>
+                                <option value="daily">Diariamente</option>
+                                <option value="custom_days">Personalizado (escolher dias da semana + semanas)</option>
+                            </select>
+                        </div>
+                        <div class="form-group" id="bk-organ-wrap">
+                            <label>Órgão / Departamento (Opcional)</label>
                             <select id="bk-organ" class="input">
                                 <option value="">Nenhum / Geral</option>
                                 ${(s.organs || []).map(o => `<option value="${escapeHTML(o.id)}" ${prefill.organ_id === o.id ? 'selected' : ''}>${escapeHTML(o.name)}</option>`).join('')}
@@ -751,22 +832,29 @@ export function openBookingModal(prefill = {}, onSaved = () => {}) {
                         </div>
                     </div>
 
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label>Responsável / Solicitante *</label>
-                            <input type="text" id="bk-resp" class="input" value="${escapeHTML(prefill.requester_name || user.nome || user.name || '')}" required>
+                    <div id="bk-rec-options" class="rec-options-box hidden">
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label id="bk-rec-count-label">Nº de semanas / ocorrências</label>
+                                <input type="number" id="bk-rec-weeks" class="input" min="1" max="52" value="15">
+                            </div>
+                            <div class="form-group">
+                                <label>Ou repetir até a data final (opcional)</label>
+                                <input type="date" id="bk-rec-end" class="input" value="">
+                            </div>
                         </div>
-                        <div class="form-group">
-                            <label>Repetir semanalmente (Série curta)</label>
-                            <select id="bk-repeat" class="input">
-                                <option value="1">Apenas esta data (Pontual)</option>
-                                <option value="2">2 semanas</option>
-                                <option value="3">3 semanas</option>
-                                <option value="4">4 semanas</option>
-                                <option value="6">6 semanas</option>
-                                <option value="8">8 semanas</option>
-                            </select>
+                        <div id="bk-rec-days-wrap" class="form-group hidden mt-xs">
+                            <label>Dias da semana</label>
+                            <div class="flex-row flex-wrap gap-xs">
+                                ${weekDayOptions.map(d => `
+                                    <label class="organ-chip ${d === defaultDow ? 'selected' : ''}">
+                                        <input type="checkbox" class="bk-dow-cb" value="${d}" ${d === defaultDow ? 'checked' : ''}>
+                                        <span>${d}</span>
+                                    </label>
+                                `).join('')}
+                            </div>
                         </div>
+                        <div id="bk-rec-summary" class="text-xs text-muted mt-xs"></div>
                     </div>
 
                     <div class="form-group">
@@ -778,7 +866,7 @@ export function openBookingModal(prefill = {}, onSaved = () => {}) {
 
                     <div class="modal-footer">
                         <button type="button" class="btn btn-secondary" id="cancel-booking-modal">Cancelar</button>
-                        <button type="submit" class="btn btn-primary">${isAdmin ? 'Salvar Reserva Confirmada' : 'Enviar Solicitação'}</button>
+                        <button type="submit" class="btn btn-primary">${isAdmin ? 'Salvar na Agenda' : 'Enviar Solicitação'}</button>
                     </div>
                 </form>
             </div>
@@ -789,18 +877,109 @@ export function openBookingModal(prefill = {}, onSaved = () => {}) {
     modalRoot.querySelector('#close-booking-modal').addEventListener('click', close);
     modalRoot.querySelector('#cancel-booking-modal').addEventListener('click', close);
 
+    const catSel = modalRoot.querySelector('#bk-category');
+    const recSel = modalRoot.querySelector('#bk-rec-mode');
+    const recBox = modalRoot.querySelector('#bk-rec-options');
+    const recWeeksInput = modalRoot.querySelector('#bk-rec-weeks');
+    const recEndInput = modalRoot.querySelector('#bk-rec-end');
+    const recDaysWrap = modalRoot.querySelector('#bk-rec-days-wrap');
+    const recSummary = modalRoot.querySelector('#bk-rec-summary');
+    const recCountLabel = modalRoot.querySelector('#bk-rec-count-label');
+
+    let manualDowTouched = false;
+    const getRecurrenceDatesFromForm = () => {
+        const baseDate = modalRoot.querySelector('#bk-date').value;
+        const mode = recSel.value;
+        const weeksCount = parseInt(recWeeksInput.value, 10) || 15;
+        const endDate = recEndInput.value;
+        const showDowPicker = mode === 'custom_days' || (catSel.value === 'aula' && (mode === 'weekly_15' || mode === 'weekly_custom'));
+        const weekdays = showDowPicker
+            ? Array.from(modalRoot.querySelectorAll('.bk-dow-cb:checked')).map(cb => cb.value)
+            : [];
+        return generateRecurrenceDates({ startDate: baseDate, mode, weeksCount, endDate, weekdays });
+    };
+
+    const syncRecurrenceUI = () => {
+        const mode = recSel.value;
+        const isAula = catSel.value === 'aula';
+        const showDowPicker = mode === 'custom_days' || (isAula && (mode === 'weekly_15' || mode === 'weekly_custom'));
+        if (mode === 'none') {
+            recBox.classList.add('hidden');
+            return;
+        }
+        recBox.classList.remove('hidden');
+        recCountLabel.textContent = mode === 'daily' ? 'Nº de dias' : 'Nº de semanas / repetições';
+        recDaysWrap.classList.toggle('hidden', !showDowPicker);
+
+        const dates = getRecurrenceDatesFromForm();
+        if (dates.length > 0) {
+            const integratesGrade = isAula && (mode === 'weekly_15' || mode === 'weekly_custom' || mode === 'custom_days');
+            recSummary.innerHTML = `<strong>${dates.length} ocorrência(s)</strong>: de ${formatDateBR(dates[0])} até ${formatDateBR(dates[dates.length - 1])}${integratesGrade ? ' • Integrado automaticamente à Grade Horária / Aulas do Dia.' : ''}`;
+        }
+    };
+
+    modalRoot.querySelector('#bk-date')?.addEventListener('change', (e) => {
+        if (!manualDowTouched) {
+            const dow = getDayOfWeekPT(e.target.value);
+            modalRoot.querySelectorAll('.bk-dow-cb').forEach(cb => {
+                cb.checked = cb.value === dow;
+                cb.closest('.organ-chip')?.classList.toggle('selected', cb.checked);
+            });
+        }
+        checkLiveConflicts();
+    });
+
+    catSel.addEventListener('change', () => {
+        if (catSel.value === 'aula') {
+            recSel.value = 'weekly_15';
+            recWeeksInput.value = '15';
+        } else if (recSel.value === 'weekly_15') {
+            recSel.value = 'none';
+        }
+        syncRecurrenceUI();
+        checkLiveConflicts();
+    });
+
+    recSel.addEventListener('change', () => {
+        if (recSel.value === 'weekly_15') recWeeksInput.value = '15';
+        else if (recSel.value === 'weekly_custom' && recWeeksInput.value === '15') recWeeksInput.value = '4';
+        else if (recSel.value === 'biweekly') recWeeksInput.value = '4';
+        else if (recSel.value === 'daily') recWeeksInput.value = '5';
+        syncRecurrenceUI();
+        checkLiveConflicts();
+    });
+
+    modalRoot.querySelectorAll('.bk-dow-cb').forEach(cb => {
+        cb.addEventListener('change', () => {
+            manualDowTouched = true;
+            cb.closest('.organ-chip')?.classList.toggle('selected', cb.checked);
+            syncRecurrenceUI();
+            checkLiveConflicts();
+        });
+    });
+
+    modalRoot.querySelectorAll('[data-shift-start]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            modalRoot.querySelector('#bk-start').value = btn.dataset.shiftStart;
+            modalRoot.querySelector('#bk-end').value = btn.dataset.shiftEnd;
+            checkLiveConflicts();
+        });
+    });
+
     const checkLiveConflicts = () => {
+        syncRecurrenceUI();
         const roomCode = modalRoot.querySelector('#bk-room').value;
         const date = modalRoot.querySelector('#bk-date').value;
         const startTime = modalRoot.querySelector('#bk-start').value;
         const endTime = modalRoot.querySelector('#bk-end').value;
-        const repeatCount = parseInt(modalRoot.querySelector('#bk-repeat').value, 10) || 1;
         const box = modalRoot.querySelector('#bk-conflict-box');
+
         if (!roomCode || !date || !startTime || !endTime) {
             box.className = 'hidden';
             return { hasConflict: false };
         }
-        const seriesDates = Array.from({ length: repeatCount }, (_, i) => addDaysISO(date, i * 7));
+
+        const seriesDates = getRecurrenceDatesFromForm();
         const allItems = [];
         seriesDates.forEach(d => {
             const res = checkBookingConflicts({ date: d, startTime, endTime, roomCode }, store.state);
@@ -809,23 +988,26 @@ export function openBookingModal(prefill = {}, onSaved = () => {}) {
 
         if (allItems.length > 0) {
             box.className = 'banner-alert banner-warning';
-            box.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i><div><strong>Conflito detectado:</strong> ${allItems.map(x => escapeHTML(x)).join('; ')}</div>`;
+            const previewList = allItems.slice(0, 5).map(x => escapeHTML(x)).join('; ');
+            const extra = allItems.length > 5 ? ` (+${allItems.length - 5} outro(s))` : '';
+            box.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i><div><strong>Conflito detectado:</strong> ${previewList}${extra}</div>`;
         } else {
             box.className = 'banner-alert banner-success';
-            box.innerHTML = `<i class="fa-solid fa-circle-check"></i><div>Horário livre em <strong>${escapeHTML(roomCode)}</strong>${repeatCount > 1 ? ` nas ${repeatCount} datas` : ' na data selecionada'}.</div>`;
+            box.innerHTML = `<i class="fa-solid fa-circle-check"></i><div>Horário livre em <strong>${escapeHTML(roomCode)}</strong>${seriesDates.length > 1 ? ` em todas as ${seriesDates.length} datas` : ' na data selecionada'}.</div>`;
         }
         return { hasConflict: allItems.length > 0 };
     };
 
-    ['#bk-room', '#bk-date', '#bk-start', '#bk-end', '#bk-repeat'].forEach(sel => {
-        modalRoot.querySelector(sel).addEventListener('change', checkLiveConflicts);
+    ['#bk-room', '#bk-start', '#bk-end', '#bk-rec-weeks', '#bk-rec-end'].forEach(sel => {
+        modalRoot.querySelector(sel)?.addEventListener('change', checkLiveConflicts);
     });
+    syncRecurrenceUI();
     checkLiveConflicts();
 
     modalRoot.querySelector('#form-v2-booking').addEventListener('submit', async (e) => {
         e.preventDefault();
         const room_code = modalRoot.querySelector('#bk-room').value;
-        const event_category = modalRoot.querySelector('#bk-category').value;
+        const event_category = catSel.value;
         const baseDate = modalRoot.querySelector('#bk-date').value;
         const start_time = modalRoot.querySelector('#bk-start').value;
         const end_time = modalRoot.querySelector('#bk-end').value;
@@ -833,14 +1015,13 @@ export function openBookingModal(prefill = {}, onSaved = () => {}) {
         const organ_id = modalRoot.querySelector('#bk-organ').value;
         const requester_name = modalRoot.querySelector('#bk-resp').value.trim();
         const description = modalRoot.querySelector('#bk-desc').value.trim();
-        const repeatCount = parseInt(modalRoot.querySelector('#bk-repeat').value, 10) || 1;
 
         if (toMinutes(end_time) <= toMinutes(start_time)) {
             showToast('O horário de término deve ser maior que o de início.', 'error');
             return;
         }
 
-        const datesToCreate = Array.from({ length: repeatCount }, (_, i) => addDaysISO(baseDate, i * 7));
+        const datesToCreate = getRecurrenceDatesFromForm();
         const allConflicts = [];
         datesToCreate.forEach(d => {
             const c = checkBookingConflicts({ date: d, startTime: start_time, endTime: end_time, roomCode: room_code }, store.state);
@@ -854,17 +1035,61 @@ export function openBookingModal(prefill = {}, onSaved = () => {}) {
                 showToast(`Conflito de horário detectado em ${allConflicts[0]}. Escolha outro horário/sala.`, 'error', 5000);
                 return;
             }
-            if (!confirm(`Existem conflitos nas datas:\n${allConflicts.join('\n')}\n\nDeseja registrar mesmo assim?`)) {
+            if (!confirm(`Existem conflitos nas datas:\n${allConflicts.slice(0, 8).join('\n')}\n\nDeseja registrar mesmo assim?`)) {
                 return;
             }
         }
 
-        const groupId = repeatCount > 1 ? generateId('grp') : '';
+        // CASO AULA (SEMANAL): integra diretamente na Grade Horária (v2_classes) e Aulas do Dia!
+        const recMode = recSel.value;
+        const isWeeklyClass = event_category === 'aula' && isAdmin && ['weekly_15', 'weekly_custom', 'custom_days'].includes(recMode);
+        if (isWeeklyClass) {
+            const activeSem = store.getActiveSemester();
+            const selectedDows = Array.from(modalRoot.querySelectorAll('.bk-dow-cb:checked')).map(cb => cb.value);
+            const targetDays = selectedDows.length > 0 ? selectedDows : [getDayOfWeekPT(baseDate) || 'Segunda'];
+            const startHour = parseInt(start_time.split(':')[0], 10);
+            const period = startHour < 12 ? 'Manhã' : (startHour < 18 ? 'Tarde' : 'Noite');
+            const selectedOrgan = (store.state.organs || []).find(o => o.id === organ_id);
+
+            for (const dow of targetDays) {
+                if (dow === 'Domingo') continue;
+                const clsRecord = {
+                    id: generateId('cls'),
+                    semester_id: activeSem?.id || 'sem-2026-2',
+                    day_of_week: dow,
+                    period,
+                    start_time,
+                    end_time,
+                    room_code,
+                    subject: title,
+                    professor: requester_name,
+                    department: selectedOrgan?.department || 'Departamento de Artes e Design',
+                    course: selectedOrgan?.course || '',
+                    active: true,
+                    created_at: new Date().toISOString(),
+                    updated_at: new Date().toISOString()
+                };
+                const saveRes = await store.upsertRecord('v2_classes', 'classes', clsRecord);
+                if (!saveRes.success) {
+                    showToast(`Erro ao salvar aula (${dow}): ${saveRes.error?.message || 'falha no servidor'}`, 'error');
+                    return;
+                }
+            }
+            await triggerGoogleCalendarSync({ action: 'sync_classes' }, store.state.settings);
+            await store.logAudit('CLASS_CREATE', `Aula semanal (${targetDays.join(', ')}) em ${room_code}: ${title}`, 'v2_classes');
+            showToast(`Aula "${title}" adicionada à grade e aos Horários!`, 'success');
+            close();
+            onSaved();
+            return;
+        }
+
+        // CASO EVENTO / RESERVA / REUNIÃO (ou aula pontual): salva em v2_bookings agrupados por recurrence_group_id
+        const groupId = datesToCreate.length > 1 ? generateId('grp') : '';
         const status = isAdmin ? 'confirmado' : 'pendente';
 
         let savedCount = 0;
+        let lastSavedId = '';
         for (const d of datesToCreate) {
-            const cal = resolveGoogleCalendarInfo({ room_code, event_category }, store.state.rooms);
             const record = {
                 id: generateId('bk'),
                 room_code,
@@ -880,30 +1105,35 @@ export function openBookingModal(prefill = {}, onSaved = () => {}) {
                 event_category,
                 status,
                 recurrence_group_id: groupId,
-                google_calendar_key: cal.key,
+                google_calendar_key: UNIFIED_GOOGLE_CALENDAR.key,
                 approved_by: isAdmin ? (user.nome || 'Secretaria') : '',
                 created_at: new Date().toISOString(),
                 updated_at: new Date().toISOString()
             };
             const saveRes = await store.upsertRecord('v2_bookings', 'bookings', record);
             if (!saveRes.success) {
-                showToast(`Erro ao salvar reserva (${formatDateBR(d)}): ${saveRes.error?.message || 'falha no servidor'}`, 'error');
+                showToast(`Erro ao salvar evento (${formatDateBR(d)}): ${saveRes.error?.message || 'falha no servidor'}`, 'error');
                 return;
             }
             savedCount++;
-            if (status === 'confirmado') {
-                await triggerGoogleCalendarSync({ action: 'upsert', id: record.id, type: 'booking' }, store.state.settings);
+            lastSavedId = record.id;
+        }
+        if (status === 'confirmado') {
+            if (savedCount === 1 && lastSavedId) {
+                await triggerGoogleCalendarSync({ action: 'upsert', id: lastSavedId, type: 'booking' }, store.state.settings);
+            } else if (savedCount > 1) {
+                await triggerGoogleCalendarSync({ action: 'reconcile' }, store.state.settings);
             }
         }
 
-        await store.logAudit('BOOKING_CREATE', `${savedCount} reserva(s) em ${room_code} (${title}) [${status}]`, 'v2_bookings');
-        showToast(isAdmin ? 'Agendamento confirmado na agenda!' : 'Solicitação enviada para aprovação da Secretaria!', 'success');
+        await store.logAudit('BOOKING_CREATE', `${savedCount} evento(s) em ${room_code} (${title}) [${status}]`, 'v2_bookings');
+        showToast(isAdmin ? `${savedCount} evento(s) confirmado(s) na agenda!` : 'Solicitação enviada para aprovação da Secretaria!', 'success');
         close();
         onSaved();
     });
 }
 
-function openClassModal(prefill = {}, onSaved = () => {}) {
+export function openClassModal(prefill = {}, onSaved = () => {}) {
     const s = store.state;
     const reservableRooms = (s.rooms || []).filter(r => r.active !== false && r.reservavel !== false);
     const activeSem = store.getActiveSemester();
@@ -925,9 +1155,9 @@ function openClassModal(prefill = {}, onSaved = () => {}) {
                             </select>
                         </div>
                         <div class="form-group">
-                            <label>Período *</label>
+                            <label>Turno *</label>
                             <select id="cls-period" class="input" required>
-                                ${Object.keys(PERIOD_TIMES).map(p => `<option value="${p}" ${prefill.period === p ? 'selected' : ''}>${p}</option>`).join('')}
+                                ${Object.keys(PERIOD_TIMES).map(p => `<option value="${p}" ${prefill.period === p ? 'selected' : ''}>${p} (${PERIOD_TIMES[p].start}–${PERIOD_TIMES[p].end})</option>`).join('')}
                             </select>
                         </div>
                     </div>
@@ -975,6 +1205,14 @@ function openClassModal(prefill = {}, onSaved = () => {}) {
     const close = () => { modalRoot.innerHTML = ''; };
     modalRoot.querySelector('#cls-close').addEventListener('click', close);
     modalRoot.querySelector('#cls-cancel').addEventListener('click', close);
+
+    modalRoot.querySelector('#cls-period').addEventListener('change', (e) => {
+        const pt = PERIOD_TIMES[e.target.value];
+        if (pt) {
+            modalRoot.querySelector('#cls-start').value = pt.start;
+            modalRoot.querySelector('#cls-end').value = pt.end;
+        }
+    });
 
     modalRoot.querySelector('#form-v2-class').addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -1169,6 +1407,14 @@ export function parseCSVGrade(csvText) {
     return normalizeImportedRows(rows);
 }
 
+function normalizeHHMM(val, fallback = '08:00') {
+    const m = String(val || '').trim().match(/^(\d{1,2})\s*[:h]\s*(\d{2})?$/i);
+    if (!m) return fallback;
+    const h = String(Math.min(23, Math.max(0, Number(m[1])))).padStart(2, '0');
+    const min = String(Math.min(59, Math.max(0, Number(m[2] || 0)))).padStart(2, '0');
+    return `${h}:${min}`;
+}
+
 function normalizeImportedRows(rows) {
     return rows.map(r => {
         const pick = (...keys) => {
@@ -1178,8 +1424,8 @@ function normalizeImportedRows(rows) {
             }
             return '';
         };
-        const start_time = pick('inicio', 'início', 'start') || '08:00';
-        const end_time = pick('fim', 'término', 'end') || '12:00';
+        const start_time = normalizeHHMM(pick('inicio', 'início', 'start'), '08:00');
+        const end_time = normalizeHHMM(pick('fim', 'término', 'end'), '12:00');
         const hour = parseInt(start_time.split(':')[0], 10);
         const period = pick('periodo', 'período') || (hour < 12 ? 'Manhã' : (hour < 18 ? 'Tarde' : 'Noite'));
         return {

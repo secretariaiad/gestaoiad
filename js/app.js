@@ -1,10 +1,10 @@
 /**
  * Orquestrador Principal — Secretaria Virtual IAD v2.0
- * - Roteamento por hash (#agenda, #dashboard, #moderacao, etc.)
- * - Sidebar retrátil com grupos colapsáveis animados e indicador ativo deslizante
+ * - Roteamento por hash (#dashboard, #agenda, #horarios, #consultas, #secretaria, #moderacao, etc.)
+ * - Menu lateral oficial (Admin Secretaria vs. Visitante/Usuário Simples)
  * - Command Palette (Ctrl+K)
- * - Sino de Notificações vivo
- * - Alternância Tema Claro Editorial IAD / Tema Escuro
+ * - Sino de Notificações vivo (incluindo recados não lidos do Mural)
+ * - Alternância Tema Claro IAD / Tema Escuro
  * - Autenticação compartilhada com secretaria_usuarios + Preview Mode gracioso
  */
 
@@ -13,13 +13,13 @@ import { authService, createDemoUser, getUserRoleLabel, isLocalDemoEnabled, isSe
 import { supabaseClient } from './services/supabase-client.js';
 import { IAD_DEPARTMENTS } from './data/iad-organs-seed.js';
 import { renderDashboard } from './modules/dashboard.js';
-import { renderAgenda, openBookingModal } from './modules/agenda.js';
+import { renderAgenda, renderHorarios, openBookingModal } from './modules/agenda.js';
 import { renderPortalRequests } from './modules/portal-requests.js';
 import { renderModeration } from './modules/moderation.js';
-import { renderMeetings } from './modules/meetings.js';
-import { renderLoans, renderRequisitions, renderInventory, renderContracts, renderInterruptions } from './modules/operations.js';
-import { renderInternships, renderScholars, renderRoomsAndKeys, renderOrgansAndPeople, renderPhoneCatalog } from './modules/academic-people.js';
-import { renderSettings, renderAIAssistant } from './modules/settings-ai.js';
+import { renderRequisitions, renderInventory, renderContracts } from './modules/operations.js';
+import { renderInternships } from './modules/academic-people.js';
+import { renderAIAssistant } from './modules/settings-ai.js';
+import { renderConsultasHub, renderSecretariaHub } from './modules/hubs.js';
 import { escapeHTML, normalizeStr, showToast } from './utils/dom.js';
 
 const THEME_KEY = 'iad_v2_theme';
@@ -28,80 +28,65 @@ const SIDEBAR_GROUPS_KEY = 'iad_v2_nav_groups';
 let currentRoute = 'agenda';
 let routeParams = {};
 
-const NAV_GROUPS = [
+const ADMIN_DIRECT_SUBROUTES = {
+    emprestimos: 'secretaria',
+    reunioes: 'secretaria',
+    bolsistas: 'secretaria',
+    interrupcoes: 'secretaria',
+    configuracoes: 'secretaria',
+    'salas-chaves': 'consultas',
+    'orgaos-pessoas': 'consultas',
+    catalogo: 'consultas'
+};
+
+const ADMIN_NAV_GROUPS = [
     {
-        id: 'visao',
-        label: 'Visão Geral',
-        adminOnly: true,
+        id: 'principal',
+        label: 'Secretaria do IAD',
         items: [
-            { id: 'dashboard', label: 'Painel Executivo', icon: 'fa-gauge-high' },
-            { id: 'moderacao', label: 'Fila de Moderação', icon: 'fa-inbox', badgeKey: 'mod' }
-        ]
-    },
-    {
-        id: 'espacos',
-        label: 'Agenda & Espaços',
-        items: [
-            { id: 'agenda', label: 'Agenda Multi-Salas', icon: 'fa-calendar-days' },
-            { id: 'minhas-solicitacoes', label: 'Minhas Solicitações', icon: 'fa-clipboard-list', userOnly: true },
-            { id: 'salas-chaves', label: 'Salas (101) & Chaves', icon: 'fa-door-open', adminOnly: true }
-        ]
-    },
-    {
-        id: 'operacoes',
-        label: 'Operações da Secretaria',
-        adminOnly: true,
-        items: [
-            { id: 'emprestimos', label: 'Empréstimos & Termos', icon: 'fa-handshake' },
-            { id: 'requisicoes', label: 'PROINFRA (30 Setores)', icon: 'fa-screwdriver-wrench' },
+            { id: 'dashboard', label: 'Painel de Gestão', icon: 'fa-house' },
+            { id: 'agenda', label: 'Agendamentos', icon: 'fa-calendar-check', badgeKey: 'bookings' },
             { id: 'almoxarifado', label: 'Almoxarifado', icon: 'fa-boxes-stacked' },
-            { id: 'contratos', label: 'Contratos & Terceirizados', icon: 'fa-file-contract' },
-            { id: 'interrupcoes', label: 'Interrupções Prediais', icon: 'fa-bolt' }
+            { id: 'consultas', label: 'Consultas', icon: 'fa-magnifying-glass' },
+            { id: 'contratos', label: 'Contratos', icon: 'fa-file-contract' },
+            { id: 'estagios', label: 'Estágios', icon: 'fa-graduation-cap' },
+            { id: 'horarios', label: 'Horários', icon: 'fa-clock' },
+            { id: 'requisicoes', label: 'Requisições', icon: 'fa-clipboard-list' },
+            { id: 'secretaria', label: 'Secretaria', icon: 'fa-building-columns' },
+            { id: 'assistente-ia', label: 'Assistente IA', icon: 'fa-wand-magic-sparkles' }
         ]
     },
     {
-        id: 'academico',
-        label: 'Acadêmico & Pessoas',
+        id: 'controle',
+        label: 'Aprovações',
+        dividerBefore: true,
         items: [
-            { id: 'reunioes', label: 'Reuniões: Convocações → Atas', icon: 'fa-file-signature', adminOnly: true },
-            { id: 'estagios', label: 'Estágios (OCR)', icon: 'fa-graduation-cap', adminOnly: true },
-            { id: 'bolsistas', label: 'Bolsistas Autorizados', icon: 'fa-key', adminOnly: true },
-            { id: 'orgaos-pessoas', label: 'Órgãos, Servidores & E-mails', icon: 'fa-sitemap', adminOnly: true },
-            { id: 'catalogo', label: 'Catálogo Telefônico', icon: 'fa-address-book' }
-        ]
-    },
-    {
-        id: 'sistema',
-        label: 'Sistema',
-        adminOnly: true,
-        items: [
-            { id: 'configuracoes', label: 'Configurações & Semestres', icon: 'fa-sliders' },
-            { id: 'assistente-ia', label: 'Assistente IA (Gemini)', icon: 'fa-wand-magic-sparkles', aiOnly: true }
+            { id: 'moderacao', label: 'Moderação', icon: 'fa-user-shield', badgeKey: 'mod' }
         ]
     }
 ];
 
-function getVisibleNavGroups() {
-    const isAdmin = store.state.isAdmin;
-    const isLogged = Boolean(store.state.sessionUser);
-    const aiEnabled = Boolean(store.state.settings?.integrations?.gemini_enabled);
+const PUBLIC_NAV_GROUPS = [
+    {
+        id: 'portal',
+        label: 'Acesso Público & Solicitações',
+        items: [
+            { id: 'agenda', label: 'Salas Vagas & Agenda', icon: 'fa-calendar-check' },
+            { id: 'minhas-solicitacoes', label: 'Minhas Solicitações', icon: 'fa-clipboard-list' }
+        ]
+    }
+];
 
-    return NAV_GROUPS.map(g => {
-        if (g.adminOnly && !isAdmin) return null;
-        const items = g.items.filter(it => {
-            if (it.adminOnly && !isAdmin) return false;
-            if (it.userOnly && !isLogged) return false;
-            if (it.aiOnly && !aiEnabled) return false;
-            return true;
-        });
-        if (!items.length) return null;
-        return { ...g, items };
-    }).filter(Boolean);
+export function getVisibleNavGroups(isAdmin = store.state.isAdmin) {
+    return isAdmin ? ADMIN_NAV_GROUPS : PUBLIC_NAV_GROUPS;
 }
 
-function getAllowedRoutesSet() {
+export function getAllowedRoutesSet(isAdmin = store.state.isAdmin) {
     const routes = new Set();
-    getVisibleNavGroups().forEach(g => g.items.forEach(i => routes.add(i.id)));
+    getVisibleNavGroups(isAdmin).forEach(g => g.items.forEach(i => routes.add(i.id)));
+    if (isAdmin) {
+        Object.keys(ADMIN_DIRECT_SUBROUTES).forEach(r => routes.add(r));
+    }
     return routes;
 }
 
@@ -123,27 +108,30 @@ function renderCurrentView() {
     if (!host) return;
 
     host.classList.remove('view-enter');
-    void host.offsetWidth; // Reinicia animação CSS
+    void host.offsetWidth;
     host.classList.add('view-enter');
 
     switch (currentRoute) {
-        case 'dashboard': renderDashboard(host, navigateTo); break;
+        case 'dashboard': renderDashboard(host, navigateTo, routeParams); break;
         case 'moderacao': renderModeration(host, routeParams); break;
         case 'agenda': renderAgenda(host, routeParams); break;
+        case 'horarios': renderHorarios(host); break;
         case 'minhas-solicitacoes': renderPortalRequests(host, navigateTo, openAuthModal); break;
-        case 'salas-chaves': renderRoomsAndKeys(host); break;
-        case 'emprestimos': renderLoans(host, routeParams); break;
-        case 'requisicoes': renderRequisitions(host); break;
         case 'almoxarifado': renderInventory(host); break;
         case 'contratos': renderContracts(host); break;
-        case 'interrupcoes': renderInterruptions(host); break;
-        case 'reunioes': renderMeetings(host); break;
         case 'estagios': renderInternships(host); break;
-        case 'bolsistas': renderScholars(host); break;
-        case 'orgaos-pessoas': renderOrgansAndPeople(host); break;
-        case 'catalogo': renderPhoneCatalog(host); break;
-        case 'configuracoes': renderSettings(host); break;
+        case 'requisicoes': renderRequisitions(host); break;
         case 'assistente-ia': renderAIAssistant(host); break;
+        case 'consultas': renderConsultasHub(host, routeParams); break;
+        case 'salas-chaves': renderConsultasHub(host, { tab: 'salas-chaves', ...routeParams }); break;
+        case 'orgaos-pessoas': renderConsultasHub(host, { tab: 'orgaos-pessoas', ...routeParams }); break;
+        case 'catalogo': renderConsultasHub(host, { tab: 'catalogo', ...routeParams }); break;
+        case 'secretaria': renderSecretariaHub(host, routeParams); break;
+        case 'emprestimos': renderSecretariaHub(host, { tab: 'emprestimos', ...routeParams }); break;
+        case 'reunioes': renderSecretariaHub(host, { tab: 'reunioes', ...routeParams }); break;
+        case 'bolsistas': renderSecretariaHub(host, { tab: 'bolsistas', ...routeParams }); break;
+        case 'interrupcoes': renderSecretariaHub(host, { tab: 'interrupcoes', ...routeParams }); break;
+        case 'configuracoes': renderSecretariaHub(host, { tab: 'configuracoes', ...routeParams }); break;
         default: renderAgenda(host);
     }
 }
@@ -156,17 +144,21 @@ function renderAppChrome() {
     let savedCollapsed = {};
     try { savedCollapsed = JSON.parse(localStorage.getItem(SIDEBAR_GROUPS_KEY) || '{}'); } catch (_) {}
 
+    const pendingBookingsCount = (s.bookings || []).filter(b => b.status === 'pendente').length;
     const pendingModCount =
-        (s.bookings || []).filter(b => b.status === 'pendente').length +
+        pendingBookingsCount +
         (s.requisitions || []).filter(r => r.status === 'triagem').length +
         (s.loans || []).filter(l => l.status === 'pre_solicitado').length +
         (s.pendingUsers || []).filter(u => u.status === 'pendente').length;
+
+    const highlightedRoute = ADMIN_DIRECT_SUBROUTES[currentRoute] || currentRoute;
 
     const navRoot = document.getElementById('sidebar-nav');
     if (navRoot) {
         navRoot.innerHTML = groups.map(group => {
             const isCollapsed = Boolean(savedCollapsed[group.id]);
             return `
+                ${group.dividerBefore ? '<hr class="sidebar-divider">' : ''}
                 <div class="nav-group ${isCollapsed ? 'collapsed' : ''}" data-group-id="${group.id}">
                     <button type="button" class="nav-group-header" data-toggle-group="${group.id}">
                         <span>${escapeHTML(group.label)}</span>
@@ -174,9 +166,11 @@ function renderAppChrome() {
                     </button>
                     <div class="nav-group-items">
                         ${group.items.map(it => {
-                            const active = currentRoute === it.id;
-                            const badge = it.badgeKey === 'mod' && pendingModCount > 0
-                                ? `<span class="nav-badge">${pendingModCount}</span>` : '';
+                            const active = highlightedRoute === it.id;
+                            let badgeVal = 0;
+                            if (it.badgeKey === 'mod') badgeVal = pendingModCount;
+                            else if (it.badgeKey === 'bookings') badgeVal = pendingBookingsCount;
+                            const badge = badgeVal > 0 ? `<span class="nav-badge">${badgeVal}</span>` : '';
                             return `
                                 <a href="#${it.id}" class="nav-link ${active ? 'active' : ''}" data-route="${it.id}">
                                     <i class="fa-solid ${it.icon}"></i>
@@ -236,13 +230,11 @@ function renderAppChrome() {
         }
     }
 
-    // Preview Mode Banner
     const previewBanner = document.getElementById('preview-mode-banner');
     if (previewBanner) {
         previewBanner.classList.toggle('hidden', !s.previewMode);
     }
 
-    // Sino de Notificações Vivo
     updateNotificationBell();
 }
 
@@ -261,7 +253,7 @@ function updateNotificationBell() {
             list.innerHTML = '<div class="empty-muted p-md">Tudo em dia! Nenhuma pendência detectada.</div>';
         } else {
             list.innerHTML = notifications.map(n => `
-                <button type="button" class="bell-item" data-bell-nav="${escapeHTML(n.targetView)}">
+                <button type="button" class="bell-item" data-bell-nav="${escapeHTML(n.targetView)}" data-bell-action="${escapeHTML(n.action || '')}">
                     <div class="bell-icon bell-${n.type}"><i class="fa-solid ${n.icon}"></i></div>
                     <div>
                         <strong>${escapeHTML(n.title)}</strong>
@@ -273,7 +265,8 @@ function updateNotificationBell() {
             list.querySelectorAll('[data-bell-nav]').forEach(btn => {
                 btn.addEventListener('click', () => {
                     document.getElementById('bell-popover')?.classList.add('hidden');
-                    navigateTo(btn.dataset.bellNav);
+                    const extra = btn.dataset.bellAction === 'open-mural' ? { openMural: true } : {};
+                    navigateTo(btn.dataset.bellNav, extra);
                 });
             });
         }
@@ -473,8 +466,22 @@ export function openAuthModal() {
 function openCommandPalette() {
     const groups = getVisibleNavGroups();
     const items = groups.flatMap(g => g.items.map(i => ({ type: 'view', label: i.label, group: g.label, id: i.id, icon: i.icon })));
+
+    if (store.state.isAdmin) {
+        items.push(
+            { type: 'view', label: 'Empréstimos & Termos', group: 'Secretaria', id: 'emprestimos', icon: 'fa-handshake' },
+            { type: 'view', label: 'Reuniões: Convocações → Atas', group: 'Secretaria', id: 'reunioes', icon: 'fa-file-signature' },
+            { type: 'view', label: 'Bolsistas Autorizados', group: 'Secretaria', id: 'bolsistas', icon: 'fa-key' },
+            { type: 'view', label: 'Interrupções Prediais', group: 'Secretaria', id: 'interrupcoes', icon: 'fa-bolt' },
+            { type: 'view', label: 'Configurações & Semestres', group: 'Secretaria', id: 'configuracoes', icon: 'fa-sliders' },
+            { type: 'view', label: 'Salas & Chaves', group: 'Consultas', id: 'salas-chaves', icon: 'fa-door-open' },
+            { type: 'view', label: 'Órgãos & Servidores IAD', group: 'Consultas', id: 'orgaos-pessoas', icon: 'fa-sitemap' },
+            { type: 'view', label: 'Catálogo Telefônico UFJF', group: 'Consultas', id: 'catalogo', icon: 'fa-address-book' }
+        );
+    }
+
     if (store.state.sessionUser) {
-        items.push({ type: 'action', label: 'Solicitar Reserva de Sala', group: 'Ação Rápida', id: 'new-booking', icon: 'fa-calendar-plus' });
+        items.push({ type: 'action', label: 'Novo Evento / Solicitar Agendamento', group: 'Ação Rápida', id: 'new-booking', icon: 'fa-calendar-plus' });
     }
 
     const modalRoot = document.getElementById('modal-root');
@@ -513,7 +520,7 @@ function openCommandPalette() {
                 <button type="button" class="cmd-item" data-cmd-type="room" data-cmd-id="${escapeHTML(r.code)}">
                     <i class="fa-solid fa-door-open"></i>
                     <span>Sala ${escapeHTML(r.code)} — ${escapeHTML(r.old_name || r.category)}</span>
-                    <small>Agenda / Reserva</small>
+                    <small>Agendamento</small>
                 </button>
             `).join('')}
             ${filteredViews.length + matchingRooms.length === 0 ? '<div class="empty-muted p-md">Nenhum comando encontrado.</div>' : ''}
@@ -561,7 +568,7 @@ function updateThemeIcon(theme) {
     btn.innerHTML = theme === 'dark'
         ? '<i class="fa-solid fa-sun"></i>'
         : '<i class="fa-solid fa-moon"></i>';
-    btn.title = theme === 'dark' ? 'Alternar para Tema Claro Editorial' : 'Alternar para Tema Escuro';
+    btn.title = theme === 'dark' ? 'Alternar para Tema Claro' : 'Alternar para Tema Escuro';
 }
 
 function closeMobileSidebar() {
@@ -599,7 +606,6 @@ async function boot() {
     initTheme();
     renderAppChrome();
 
-    // Listeners globais do Shell
     document.getElementById('btn-theme-toggle')?.addEventListener('click', toggleTheme);
     document.getElementById('btn-cmd-palette')?.addEventListener('click', openCommandPalette);
     document.getElementById('btn-sidebar-collapse')?.addEventListener('click', () => {
@@ -655,4 +661,6 @@ async function boot() {
     await hydrateSessionAndRoute(sessionUser);
 }
 
-document.addEventListener('DOMContentLoaded', boot);
+if (typeof document !== 'undefined') {
+    document.addEventListener('DOMContentLoaded', boot);
+}

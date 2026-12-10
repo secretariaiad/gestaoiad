@@ -1,31 +1,19 @@
 /**
- * Serviço de Agenda Multi-Salas, Detecção de Conflitos, Exportação .ICS e Sync Google Agenda (Pull-Verify)
+ * Serviço de Agenda Unificada de Eventos, Detecção de Conflitos, Recorrência,
+ * Busca de Salas Vagas, Exportação .ICS e Sync Google Agenda único (secretaria.iad@ufjf.br).
  */
 
-import { toMinutes, toTime, getDayOfWeekPT } from '../utils/dom.js';
+import { addDaysISO, getDayOfWeekPT, normalizeStr, toMinutes, toTime } from '../utils/dom.js';
 
-export const GOOGLE_CALENDAR_THEMES = {
-    aulas: {
-        key: 'aulas',
-        label: 'IAD — Grade de Aulas',
-        color: '#3B3A3B'
-    },
-    reservas: {
-        key: 'reservas',
-        label: 'IAD — Reservas Pontuais de Salas',
-        color: '#FAAE2F'
-    },
-    especiais: {
-        key: 'especiais',
-        label: 'IAD — Espaços Especiais',
-        color: '#CB5136'
-    },
-    reunioes: {
-        key: 'reunioes',
-        label: 'IAD — Reuniões de Órgãos e Eventos Institucionais',
-        color: '#8B4513'
-    }
+export const UNIFIED_GOOGLE_CALENDAR = {
+    key: 'secretaria_iad',
+    email: 'secretaria.iad@ufjf.br',
+    label: 'Agenda IAD (secretaria.iad@ufjf.br)',
+    color: '#F15A22'
 };
+
+export const DAY_HOURS_START = '08:00';
+export const DAY_HOURS_END = '22:00';
 
 export function timesOverlap(startA, endA, startB, endB) {
     const a1 = toMinutes(startA);
@@ -36,16 +24,16 @@ export function timesOverlap(startA, endA, startB, endB) {
     return a1 < b2 && a2 > b1;
 }
 
-export function resolveGoogleCalendarInfo(booking, rooms = []) {
+export function resolveGoogleCalendarInfo() {
+    return UNIFIED_GOOGLE_CALENDAR;
+}
+
+export function resolveEventVisualKind(booking) {
+    if (booking?.status === 'pendente') return 'pendente';
     const cat = String(booking?.event_category || '').toLowerCase();
-    if (cat === 'reuniao_orgao' || cat === 'evento_institucional') {
-        return GOOGLE_CALENDAR_THEMES.reunioes;
-    }
-    const roomObj = rooms.find(r => r.code === booking?.room_code);
-    if (cat === 'espaco_especial' || roomObj?.is_special_space) {
-        return GOOGLE_CALENDAR_THEMES.especiais;
-    }
-    return GOOGLE_CALENDAR_THEMES.reservas;
+    if (cat === 'aula' || cat === 'aula_semanal') return 'aulas';
+    if (cat === 'reuniao_orgao' || cat === 'reuniao') return 'reunioes';
+    return 'eventos';
 }
 
 /**
@@ -78,7 +66,7 @@ export function getEffectiveClassesForDate(dateISO, state) {
 }
 
 /**
- * Verifica conflitos de uma solicitação com Grade Semanal (menos exceções) e Reservas existentes
+ * Verifica conflitos de uma solicitação com Grade Semanal (menos exceções) e Eventos/Reservas existentes
  */
 export function checkBookingConflicts({ date, startTime, endTime, roomCode, ignoreBookingId = null }, state) {
     const conflicts = [];
@@ -100,7 +88,7 @@ export function checkBookingConflicts({ date, startTime, endTime, roomCode, igno
         }
     });
 
-    // 2. Reservas existentes (confirmadas ou pendentes)
+    // 2. Eventos/Reservas existentes (confirmados ou pendentes)
     const bookings = (state.bookings || []).filter(b =>
         b.id !== ignoreBookingId &&
         b.booking_date === date &&
@@ -113,7 +101,7 @@ export function checkBookingConflicts({ date, startTime, endTime, roomCode, igno
             conflicts.push({
                 type: b.status === 'pendente' ? 'reserva_pendente' : 'reserva_confirmada',
                 severity: b.status === 'pendente' ? 'medium' : 'high',
-                label: `${b.status === 'pendente' ? 'Solicitação Pendente' : 'Reserva Confirmada'}: ${b.title}`,
+                label: `${b.status === 'pendente' ? 'Solicitação Pendente' : 'Evento Confirmado'}: ${b.title}`,
                 start: b.start_time,
                 end: b.end_time,
                 item: b
@@ -129,11 +117,11 @@ export function checkBookingConflicts({ date, startTime, endTime, roomCode, igno
 }
 
 /**
- * Calcula janelas livres e blocos ocupados por sala em uma data específica
+ * Calcula janelas livres e blocos ocupados por sala em uma data específica (turnos 08:00–22:00)
  */
 export function computeFreeSlotsForDate(dateISO, state, roomFilter = '') {
-    const DAY_START = toMinutes('07:00');
-    const DAY_END = toMinutes('22:30');
+    const DAY_START = toMinutes(DAY_HOURS_START);
+    const DAY_END = toMinutes(DAY_HOURS_END);
 
     const reservableRooms = (state.rooms || [])
         .filter(r => r.active !== false && r.reservavel !== false)
@@ -166,8 +154,8 @@ export function computeFreeSlotsForDate(dateISO, state, roomFilter = '') {
                 blocks.push({
                     start: b.start_time,
                     end: b.end_time,
-                    type: b.status === 'pendente' ? 'pendente' : 'reserva',
-                    label: `${b.status === 'pendente' ? 'Pendente' : 'Reserva'}: ${b.title}`
+                    type: b.status === 'pendente' ? 'pendente' : 'evento',
+                    label: `${b.status === 'pendente' ? 'Pendente' : 'Evento'}: ${b.title}`
                 });
             });
 
@@ -200,6 +188,154 @@ export function computeFreeSlotsForDate(dateISO, state, roomFilter = '') {
     });
 
     return results;
+}
+
+/**
+ * Analisa salas vagas exatamente em uma janela [startTime, endTime] numa data específica
+ */
+export function computeAvailableRoomsForWindow({ date, startTime, endTime, blockFilter = '', search = '' }, state) {
+    const slots = computeFreeSlotsForDate(date, state);
+    const norm = normalizeStr(search);
+    const sMin = toMinutes(startTime);
+    const eMin = toMinutes(endTime);
+
+    const freeRooms = [];
+    const occupiedRooms = [];
+
+    slots.forEach(({ room, free, occupied }) => {
+        if (blockFilter && room.block !== blockFilter) return;
+        if (norm && !normalizeStr(`${room.code} ${room.old_name} ${room.block} ${room.category}`).includes(norm)) return;
+
+        const conflicting = occupied.filter(b => timesOverlap(startTime, endTime, b.start, b.end));
+        if (conflicting.length === 0 && !Number.isNaN(sMin) && !Number.isNaN(eMin) && eMin > sMin) {
+            // Encontra até que horas a sala fica livre a partir de startTime
+            const coveringFree = free.find(f => toMinutes(f.start) <= sMin && toMinutes(f.end) >= eMin)
+                || free.find(f => toMinutes(f.end) > sMin);
+            freeRooms.push({
+                room,
+                freeUntil: coveringFree ? coveringFree.end : DAY_HOURS_END,
+                freeWindows: free,
+                occupiedToday: occupied
+            });
+        } else {
+            occupiedRooms.push({
+                room,
+                conflicting,
+                freeWindows: free
+            });
+        }
+    });
+
+    return { freeRooms, occupiedRooms };
+}
+
+/**
+ * Gera lista de datas ISO para recorrência estilo Google Agenda
+ */
+export function generateRecurrenceDates({
+    startDate,
+    mode = 'none',
+    weeksCount = 15,
+    endDate = '',
+    weekdays = []
+} = {}) {
+    if (!startDate || !/^\d{4}-\d{2}-\d{2}$/.test(String(startDate))) return [];
+    const MAX_OCCURRENCES = 75;
+
+    if (!mode || mode === 'none') {
+        return [startDate];
+    }
+
+    const safeWeeks = Math.max(1, Math.min(52, parseInt(weeksCount, 10) || 15));
+    const hasEnd = Boolean(endDate && /^\d{4}-\d{2}-\d{2}$/.test(endDate) && endDate >= startDate);
+
+    if (mode === 'weekly_15') {
+        const selectedDays = Array.isArray(weekdays) && weekdays.length > 0 ? new Set(weekdays.filter(Boolean)) : null;
+        if (!selectedDays) {
+            return Array.from({ length: 15 }, (_, i) => addDaysISO(startDate, i * 7));
+        }
+        const limitDate = addDaysISO(startDate, 15 * 7 - 1);
+        const dates = [];
+        let cur = startDate;
+        while (cur <= limitDate && dates.length < MAX_OCCURRENCES) {
+            if (selectedDays.has(getDayOfWeekPT(cur))) dates.push(cur);
+            cur = addDaysISO(cur, 1);
+        }
+        return dates.length ? dates : [startDate];
+    }
+
+    if (mode === 'weekly_custom' || mode === 'weekly') {
+        const selectedDays = Array.isArray(weekdays) && weekdays.length > 0 ? new Set(weekdays.filter(Boolean)) : null;
+        if (selectedDays) {
+            const limitDate = hasEnd ? endDate : addDaysISO(startDate, safeWeeks * 7 - 1);
+            const dates = [];
+            let cur = startDate;
+            let guard = 0;
+            while (cur <= limitDate && dates.length < MAX_OCCURRENCES && guard < 366) {
+                if (selectedDays.has(getDayOfWeekPT(cur))) dates.push(cur);
+                cur = addDaysISO(cur, 1);
+                guard++;
+            }
+            return dates.length ? dates : [startDate];
+        }
+        if (hasEnd) {
+            const dates = [];
+            let cur = startDate;
+            while (cur <= endDate && dates.length < MAX_OCCURRENCES) {
+                dates.push(cur);
+                cur = addDaysISO(cur, 7);
+            }
+            return dates;
+        }
+        return Array.from({ length: safeWeeks }, (_, i) => addDaysISO(startDate, i * 7));
+    }
+
+    if (mode === 'biweekly') {
+        if (hasEnd) {
+            const dates = [];
+            let cur = startDate;
+            while (cur <= endDate && dates.length < MAX_OCCURRENCES) {
+                dates.push(cur);
+                cur = addDaysISO(cur, 14);
+            }
+            return dates;
+        }
+        return Array.from({ length: safeWeeks }, (_, i) => addDaysISO(startDate, i * 14));
+    }
+
+    if (mode === 'daily') {
+        if (hasEnd) {
+            const dates = [];
+            let cur = startDate;
+            while (cur <= endDate && dates.length < MAX_OCCURRENCES) {
+                dates.push(cur);
+                cur = addDaysISO(cur, 1);
+            }
+            return dates;
+        }
+        const daysTotal = Math.max(1, Math.min(30, parseInt(weeksCount, 10) || 5));
+        return Array.from({ length: daysTotal }, (_, i) => addDaysISO(startDate, i));
+    }
+
+    if (mode === 'custom_days') {
+        const selectedDays = new Set((Array.isArray(weekdays) && weekdays.length ? weekdays : [getDayOfWeekPT(startDate)])
+            .filter(Boolean));
+        const limitDate = hasEnd ? endDate : addDaysISO(startDate, safeWeeks * 7 - 1);
+        const dates = [];
+        let cur = startDate;
+        let guard = 0;
+        while (cur <= limitDate && dates.length < MAX_OCCURRENCES && guard < 366) {
+            const dow = getDayOfWeekPT(cur);
+            if (selectedDays.has(dow)) {
+                dates.push(cur);
+            }
+            cur = addDaysISO(cur, 1);
+            guard++;
+        }
+        return dates.length ? dates : [startDate];
+    }
+
+    return [startDate];
 }
 
 /**
@@ -244,7 +380,7 @@ function escapeICS(str) {
 }
 
 /**
- * Exporta arquivo .ics RFC 5545 com UNTIL dinâmico do semestre ativo + EXDATE de feriados/exceções
+ * Exporta arquivo .ics RFC 5545 único da Secretaria IAD com UNTIL dinâmico do semestre ativo + EXDATE de feriados/exceções
  */
 export function buildICSContent({ bookings = [], classes = [], classExceptions = [], semester = null }) {
     const lines = [
@@ -253,11 +389,11 @@ export function buildICSContent({ bookings = [], classes = [], classExceptions =
         'PRODID:-//UFJF IAD//Secretaria Virtual v2.0//PT-BR',
         'CALSCALE:GREGORIAN',
         'METHOD:PUBLISH',
-        'X-WR-CALNAME:Agenda IAD UFJF',
+        'X-WR-CALNAME:Agenda IAD UFJF (secretaria.iad@ufjf.br)',
         'X-WR-TIMEZONE:America/Sao_Paulo'
     ];
 
-    // 1. Reservas e Eventos Pontuais Confirmados
+    // 1. Eventos e Reservas Confirmados
     bookings
         .filter(b => b.status === 'confirmado')
         .forEach(b => {
@@ -274,7 +410,7 @@ export function buildICSContent({ bookings = [], classes = [], classExceptions =
             );
         });
 
-    // 2. Grade Semanal com UNTIL dinâmico do semestre ativo
+    // 2. Grade Semanal de Aulas com UNTIL dinâmico do semestre ativo
     if (classes.length > 0 && semester?.start_date && semester?.end_date) {
         const dowMap = { 'Segunda': 1, 'Terça': 2, 'Quarta': 3, 'Quinta': 4, 'Sexta': 5, 'Sábado': 6 };
         const icsDayMap = { 1: 'MO', 2: 'TU', 3: 'WE', 4: 'TH', 5: 'FR', 6: 'SA' };

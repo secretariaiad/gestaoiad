@@ -1,32 +1,31 @@
 /**
- * Secretaria Virtual IAD v2.0 — Sincronizador Google Agenda (Pull-Verify)
- * 4 Calendários Temáticos:
- *  1. CALENDAR_ID_AULAS     -> IAD — Grade de Aulas
- *  2. CALENDAR_ID_RESERVAS  -> IAD — Reservas Pontuais de Salas
- *  3. CALENDAR_ID_ESPECIAIS -> IAD — Espaços Especiais (Galeria, Auditório, Estúdio, Cinema, etc.)
- *  4. CALENDAR_ID_REUNIOES  -> IAD — Reuniões de Órgãos e Eventos Institucionais
+ * Secretaria Virtual IAD v2.0 — Sincronizador Google Agenda Único (Pull-Verify)
+ * Agenda Institucional Única: secretaria.iad@ufjf.br
+ *  - Usa CALENDAR_ID (Script Property) ou CalendarApp.getDefaultCalendar()
+ *  - Suporta tanto eventos pontuais/recorrentes (v2_bookings) quanto Grade de Aulas (v2_classes)
  *
  * Padrão Pull-Verify:
  *  - O frontend envia POST text/plain com { action, id, type } (sem preflight CORS).
- *  - Este script NUNCA confia cegamente nos dados recebidos: ele consulta o Supabase via
- *    SUPABASE_SERVICE_ROLE_KEY (em Script Properties) para confirmar status/dados reais.
- *  - Um gatilho automático (trigger) a cada 5 minutos chama syncPendingFromSupabase().
+ *  - Este script consulta o Supabase via SUPABASE_SERVICE_ROLE_KEY para confirmar status/dados reais.
+ *  - Um gatilho automático a cada 5 minutos chama syncPendingFromSupabase().
  */
-
-const SPECIAL_ROOM_CODES = ['F01', 'F02', 'F04', 'F05', 'F06', 'J03', 'K02', 'K08'];
 
 function getConfig_() {
   const props = PropertiesService.getScriptProperties();
   return {
     supabaseUrl: props.getProperty('SUPABASE_URL') || '',
     serviceRoleKey: props.getProperty('SUPABASE_SERVICE_ROLE_KEY') || '',
-    calendars: {
-      aulas: props.getProperty('CALENDAR_ID_AULAS') || '',
-      reservas: props.getProperty('CALENDAR_ID_RESERVAS') || '',
-      especiais: props.getProperty('CALENDAR_ID_ESPECIAIS') || '',
-      reunioes: props.getProperty('CALENDAR_ID_REUNIOES') || ''
-    }
+    calendarId: props.getProperty('CALENDAR_ID') || 'secretaria.iad@ufjf.br'
   };
+}
+
+function getTargetCalendar_() {
+  const cfg = getConfig_();
+  if (cfg.calendarId) {
+    const byId = CalendarApp.getCalendarById(cfg.calendarId);
+    if (byId) return byId;
+  }
+  return CalendarApp.getDefaultCalendar();
 }
 
 function supabaseFetch_(path, method, payload) {
@@ -55,39 +54,21 @@ function supabaseFetch_(path, method, payload) {
   return body ? JSON.parse(body) : null;
 }
 
-function resolveCalendarKey_(booking) {
-  const cat = String(booking.event_category || '').toLowerCase();
-  const room = String(booking.room_code || '').toUpperCase();
-  if (cat === 'reuniao_orgao' || cat === 'evento_institucional') {
-    return 'reunioes';
-  }
-  if (cat === 'espaco_especial' || SPECIAL_ROOM_CODES.indexOf(room) !== -1) {
-    return 'especiais';
-  }
-  return 'reservas';
-}
-
 function buildDateTime_(dateStr, timeStr) {
   const cleanTime = (timeStr || '08:00').slice(0, 5);
   return new Date(dateStr + 'T' + cleanTime + ':00-03:00');
 }
 
 function syncSingleBooking_(bookingId) {
-  const cfg = getConfig_();
   const rows = supabaseFetch_('v2_bookings?id=eq.' + encodeURIComponent(bookingId) + '&select=*', 'get');
   if (!rows || !rows.length) {
-    return { ok: false, reason: 'Booking não encontrado no Supabase: ' + bookingId };
+    return { ok: false, reason: 'Evento não encontrado no Supabase: ' + bookingId };
   }
   const b = rows[0];
-  const calKey = b.google_calendar_key || resolveCalendarKey_(b);
-  const calId = cfg.calendars[calKey];
-  if (!calId) {
-    return { ok: false, reason: 'Calendário não configurado para chave: ' + calKey };
-  }
-
-  const calendar = CalendarApp.getCalendarById(calId);
+  const calKey = 'secretaria_iad';
+  const calendar = getTargetCalendar_();
   if (!calendar) {
-    return { ok: false, reason: 'CalendarApp não encontrou calendário: ' + calId };
+    return { ok: false, reason: 'Calendário Google (secretaria.iad@ufjf.br) não acessível nesta conta.' };
   }
 
   const status = String(b.status || '').toLowerCase();
@@ -116,7 +97,7 @@ function syncSingleBooking_(bookingId) {
 
   const startDt = buildDateTime_(b.booking_date, b.start_time);
   const endDt = buildDateTime_(b.booking_date, b.end_time);
-  const title = '[' + b.room_code + '] ' + (b.title || 'Reserva IAD');
+  const title = '[' + b.room_code + '] ' + (b.title || 'Evento IAD');
   const description = [
     'Responsável: ' + (b.requester_name || '-'),
     b.requester_email ? 'E-mail: ' + b.requester_email : '',
@@ -156,15 +137,13 @@ function syncSingleBooking_(bookingId) {
 }
 
 /**
- * Sincroniza a Grade Semanal de Aulas (v2_classes) para o calendário IAD — Grade de Aulas
+ * Sincroniza a Grade Semanal de Aulas (v2_classes) para a agenda única secretaria.iad@ufjf.br
  * aplicando RRULE até o fim do semestre ativo e excluindo exceções (v2_class_exceptions).
  */
 function syncClassesSemester() {
-  const cfg = getConfig_();
-  const calId = cfg.calendars.aulas;
-  if (!calId) return { ok: false, reason: 'CALENDAR_ID_AULAS não configurado' };
+  const calendar = getTargetCalendar_();
+  if (!calendar) return { ok: false, reason: 'Calendário secretaria.iad@ufjf.br não encontrado' };
 
-  const calendar = CalendarApp.getCalendarById(calId);
   const semesters = supabaseFetch_('v2_semesters?is_active=eq.true&select=*', 'get');
   if (!semesters || !semesters.length) return { ok: false, reason: 'Nenhum semestre ativo' };
 
@@ -181,7 +160,7 @@ function syncClassesSemester() {
   });
   const dayOffset = { 'Segunda': 1, 'Terça': 2, 'Quarta': 3, 'Quinta': 4, 'Sexta': 5, 'Sábado': 6 };
 
-  // Limpa janela do semestre para evitar duplicidades
+  // Limpa apenas séries de aula geradas pelo sistema na janela do semestre
   const semStart = new Date(sem.start_date + 'T00:00:00-03:00');
   const semEnd = new Date(sem.end_date + 'T23:59:59-03:00');
   const existing = calendar.getEvents(semStart, semEnd);
@@ -233,7 +212,7 @@ function syncClassesSemester() {
 }
 
 /**
- * Gatilho automático a cada 5 minutos: reconcilia reservas pendentes de sincronização.
+ * Gatilho automático a cada 5 minutos: reconcilia eventos pendentes de sincronização.
  */
 function syncPendingFromSupabase() {
   const bookings = supabaseFetch_(
@@ -281,6 +260,6 @@ function doPost(e) {
 
 function doGet() {
   return ContentService
-    .createTextOutput(JSON.stringify({ ok: true, service: 'Secretaria Virtual IAD v2.0 Google Calendar Sync' }))
+    .createTextOutput(JSON.stringify({ ok: true, service: 'Secretaria Virtual IAD v2.0 Google Calendar Sync (Agenda Única)' }))
     .setMimeType(ContentService.MimeType.JSON);
 }

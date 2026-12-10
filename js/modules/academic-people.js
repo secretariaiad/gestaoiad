@@ -237,7 +237,13 @@ export function renderScholars(container) {
     `;
 
     container.querySelectorAll('[data-stab]').forEach(b => b.addEventListener('click', () => { scholarTab = b.dataset.stab; renderScholars(container); }));
-    container.querySelector('#sch-search').addEventListener('input', (e) => { scholarSearch = e.target.value; renderScholars(container); });
+    container.querySelector('#sch-search').addEventListener('input', (e) => {
+        scholarSearch = e.target.value;
+        renderScholars(container);
+        const again = container.querySelector('#sch-search');
+        again?.focus();
+        again?.setSelectionRange(scholarSearch.length, scholarSearch.length);
+    });
     container.querySelector('#btn-new-scholar').addEventListener('click', () => openScholarModal(null, () => renderScholars(container)));
     container.querySelectorAll('[data-sch-edit]').forEach(b => b.addEventListener('click', () => {
         const s = all.find(x => x.id === b.dataset.schEdit);
@@ -314,7 +320,7 @@ export function renderRoomsAndKeys(container) {
             <div>
                 <span class="eyebrow-tag"><i class="fa-solid fa-door-open"></i> Mapeamento Completo</span>
                 <h1>Salas (${(store.state.rooms || []).length}) & Chaves</h1>
-                <p class="subtitle">Consulte todas as salas, flags de reserva / espaços especiais e controle de chaves da Secretaria.</p>
+                <p class="subtitle">Consulte todas as salas, flags de reserva e controle de chaves da Secretaria.</p>
             </div>
             <div class="header-actions">
                 <button class="btn btn-secondary" id="btn-new-key"><i class="fa-solid fa-key"></i> Nova Chave</button>
@@ -381,7 +387,13 @@ export function renderRoomsAndKeys(container) {
         </div>
     `;
 
-    container.querySelector('#rm-search').addEventListener('input', (e) => { roomsSearch = e.target.value; renderRoomsAndKeys(container); });
+    container.querySelector('#rm-search').addEventListener('input', (e) => {
+        roomsSearch = e.target.value;
+        renderRoomsAndKeys(container);
+        const again = container.querySelector('#rm-search');
+        again?.focus();
+        again?.setSelectionRange(roomsSearch.length, roomsSearch.length);
+    });
     container.querySelector('#rm-only-res').addEventListener('change', (e) => { roomsOnlyReservable = e.target.checked; renderRoomsAndKeys(container); });
 
     container.querySelectorAll('[data-toggle-res]').forEach(b => b.addEventListener('click', async () => {
@@ -516,7 +528,7 @@ export function renderOrgansAndPeople(container) {
                         return `
                         <div class="organ-card">
                             <div class="flex-between mb-xs">
-                                <span class="badge ${o.organ_type === 'Departamento' ? 'badge-terracotta' : (o.organ_type === 'Colegiado' ? 'badge-amber' : (o.organ_type === 'NDE' ? 'badge-beige' : 'badge-charcoal'))}">${escapeHTML(o.organ_type)}</span>
+                                <span class="badge ${o.organ_type === 'Departamento' ? 'badge-terracotta' : (o.organ_type === 'Colegiado' ? 'badge-amber' : (o.organ_type === 'NDE' ? 'badge-info' : 'badge-charcoal'))}">${escapeHTML(o.organ_type)}</span>
                                 ${safeSei ? `<a href="${escapeHTML(safeSei)}" target="_blank" rel="noopener" class="text-xs">Processo SEI ↗</a>` : ''}
                             </div>
                             <strong>${escapeHTML(o.name)}</strong>
@@ -557,7 +569,13 @@ export function renderOrgansAndPeople(container) {
         </div>
     `;
 
-    container.querySelector('#emp-search').addEventListener('input', (e) => { empSearch = e.target.value; renderOrgansAndPeople(container); });
+    container.querySelector('#emp-search').addEventListener('input', (e) => {
+        empSearch = e.target.value;
+        renderOrgansAndPeople(container);
+        const again = container.querySelector('#emp-search');
+        again?.focus();
+        again?.setSelectionRange(empSearch.length, empSearch.length);
+    });
     container.querySelector('#btn-new-emp').addEventListener('click', () => openEmployeeModal(null, () => renderOrgansAndPeople(container)));
 
     const copyRoleEmails = async (filterFn, label) => {
