@@ -359,7 +359,7 @@ export function answerLocally(question, state = {}, now = new Date()) {
         ).slice(0, 6);
 
         const matchedOrgans = (state.organs || []).filter(o =>
-            tokens.length === 0 || tokens.some(t => normalizeStr(`${o.name} ${o.short_name} ${o.department} ${o.email}`).includes(t))
+            o && o.active !== false && (tokens.length === 0 || tokens.some(t => normalizeStr(`${o.name} ${o.short_name} ${o.department} ${o.email}`).includes(t)))
         ).slice(0, 6);
 
         const blocks = [];

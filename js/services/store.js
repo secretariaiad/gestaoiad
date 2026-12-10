@@ -99,7 +99,7 @@ export const store = {
 
         const [roomsRes, organsRes, semRes, classesRes, excRes, bookRes, settingsRes] = await Promise.all([
             supabaseClient.select('v2_rooms', 'select=*&order=code.asc'),
-            supabaseClient.select('v2_organs', 'select=*&active=eq.true&order=sort_order.asc'),
+            supabaseClient.select('v2_organs', 'select=*&order=sort_order.asc'),
             supabaseClient.select('v2_semesters', 'select=*&order=start_date.desc'),
             supabaseClient.select('v2_classes', 'select=*&active=eq.true&order=day_of_week.asc,start_time.asc'),
             supabaseClient.select('v2_class_exceptions', 'select=*&order=exception_date.desc'),
@@ -223,15 +223,31 @@ export const store = {
                 this.state[stateKey] = Array.isArray(local) && local.length > 0 ? local : structuredClone(seedDefault);
             } else if (mergePk && seedDefault.length > 0 && res.data.length < seedDefault.length) {
                 const byPk = new Map(res.data.map(item => [item[mergePk], item]));
-                const merged = seedDefault.map(seedItem => byPk.get(seedItem[mergePk]) || structuredClone(seedItem));
+                const merged = seedDefault.map(seedItem => {
+                    const row = byPk.get(seedItem[mergePk]);
+                    if (!row) return structuredClone(seedItem);
+                    return (stateKey === 'organs' && row.email == null && seedItem.email)
+                        ? { ...row, email: seedItem.email }
+                        : row;
+                });
                 res.data.forEach(item => {
                     if (!seedDefault.some(s => s[mergePk] === item[mergePk])) merged.push(item);
                 });
                 this.state[stateKey] = merged;
                 writeLocal(stateKey, merged);
             } else {
-                this.state[stateKey] = res.data;
-                writeLocal(stateKey, res.data);
+                let hydrated = res.data;
+                if (stateKey === 'organs' && mergePk && seedDefault.length > 0) {
+                    const seedByPk = new Map(seedDefault.map(s => [s[mergePk], s]));
+                    hydrated = res.data.map(item => {
+                        const seedItem = seedByPk.get(item[mergePk]);
+                        return (item.email == null && seedItem?.email)
+                            ? { ...item, email: seedItem.email }
+                            : item;
+                    });
+                }
+                this.state[stateKey] = hydrated;
+                writeLocal(stateKey, hydrated);
             }
             return;
         }

@@ -67,6 +67,16 @@ AS $$
   WHERE id = user_id;
 $$;
 
+CREATE OR REPLACE FUNCTION public.v2_excluir_usuario_secretaria(user_id UUID)
+RETURNS void
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  DELETE FROM public.secretaria_usuarios
+  WHERE id = user_id;
+$$;
+
 -- 3. RPC POST-only para Google Calendar Pull-Verify (atualiza google_event_id)
 CREATE OR REPLACE FUNCTION public.v2_mark_booking_synced(
     p_booking_id TEXT,
@@ -96,5 +106,6 @@ $$;
 GRANT EXECUTE ON FUNCTION public.aprovar_usuario_secretaria(UUID) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.rejeitar_usuario_secretaria(UUID) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.v2_alternar_admin_usuario(UUID, BOOLEAN) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.v2_excluir_usuario_secretaria(UUID) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.v2_mark_booking_synced(TEXT, TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.v2_set_active_semester(TEXT) TO anon, authenticated;

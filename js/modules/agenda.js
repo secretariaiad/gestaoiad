@@ -827,7 +827,7 @@ export function openBookingModal(prefill = {}, onSaved = () => {}) {
                             <label>Órgão / Departamento (Opcional)</label>
                             <select id="bk-organ" class="input">
                                 <option value="">Nenhum / Geral</option>
-                                ${(s.organs || []).map(o => `<option value="${escapeHTML(o.id)}" ${prefill.organ_id === o.id ? 'selected' : ''}>${escapeHTML(o.name)}</option>`).join('')}
+                                ${(s.organs || []).filter(o => o && o.active !== false).map(o => `<option value="${escapeHTML(o.id)}" ${prefill.organ_id === o.id ? 'selected' : ''}>${escapeHTML(o.name)}</option>`).join('')}
                             </select>
                         </div>
                     </div>

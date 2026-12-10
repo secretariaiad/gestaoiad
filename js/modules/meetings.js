@@ -13,12 +13,25 @@ import { store } from '../services/store.js';
 import { checkBookingConflicts, triggerGoogleCalendarSync } from '../services/calendar-sync.js';
 import { copyCleanSEIHtml, exportMeetingDocx } from '../services/docx-export.js';
 import { dateToExtendedPT, timeToExtendedPT } from '../utils/date-extended.js';
+import { buildConvocationEmailLinks, getOrganMeta, resolveOrganRecipients } from '../utils/organs-tree.js';
 import { escapeHTML, formatDateBR, generateId, getLocalISODate, normalizeStr, showToast } from '../utils/dom.js';
 
+let lastAutoHeadName = '';
+let seededOrganKey = '';
+let attendanceDirty = false;
+let lastAutoStudents = [];
 let draft = createEmptyMeeting();
 let activeStage = 'convocacao'; // 'convocacao' | 'ata'
 
+function getOrganSelectionKey(organIds = draft.organ_ids) {
+    return (Array.isArray(organIds) ? organIds : []).slice().sort().join(',');
+}
+
 function createEmptyMeeting() {
+    lastAutoHeadName = '';
+    seededOrganKey = '';
+    attendanceDirty = false;
+    lastAutoStudents = [];
     return {
         id: '',
         stage: 'convocacao',
@@ -42,7 +55,28 @@ function createEmptyMeeting() {
     };
 }
 
-export function renderMeetings(container) {
+export function applyPreselectedOrgan(organId) {
+    if (!organId) return false;
+    const organ = (store.state.organs || []).find(o => o.id === organId && o.active !== false);
+    if (!organ) return false;
+    const meta = getOrganMeta(organId, store.state.settings);
+    draft = createEmptyMeeting();
+    activeStage = 'convocacao';
+    draft.organ_ids = [organId];
+    draft.is_unified = false;
+    draft.title = getOrgansLabel([organId]);
+    draft.convoker_name = meta.head_name || '';
+    draft.convoker_role = organ.head_role || 'Coordenador(a) de Curso';
+    draft.convoker_gender = meta.head_gender || 'N';
+    lastAutoHeadName = draft.convoker_name;
+    return true;
+}
+
+export function renderMeetings(container, options = {}) {
+    if (options?.preselectOrganId) {
+        applyPreselectedOrgan(options.preselectOrganId);
+        options.preselectOrganId = null;
+    }
     const s = store.state;
     const savedList = (s.meetings || [])
         .filter(m => m.status !== 'arquivada')
@@ -109,7 +143,7 @@ export function renderMeetings(container) {
         btn.addEventListener('click', () => {
             syncCurrentStageInputs(container);
             activeStage = btn.dataset.meetStage;
-            if (activeStage === 'ata' && (!draft.attendance || draft.attendance.length === 0)) {
+            if (activeStage === 'ata' && shouldReseedAttendance()) {
                 seedAttendanceFromOrgans();
             }
             renderMeetings(container);
@@ -122,6 +156,10 @@ export function renderMeetings(container) {
             if (found) {
                 draft = structuredClone(found);
                 activeStage = found.stage || 'convocacao';
+                lastAutoHeadName = '';
+                seededOrganKey = getOrganSelectionKey(draft.organ_ids);
+                attendanceDirty = Boolean(draft.attendance && draft.attendance.length > 0);
+                lastAutoStudents = [];
                 renderMeetings(container);
             }
         });
@@ -161,10 +199,46 @@ function getOrgansLabel(organIds = []) {
     return text;
 }
 
-function seedAttendanceFromOrgans() {
+function shouldReseedAttendance() {
+    if (!draft.attendance || draft.attendance.length === 0) return true;
+    return !draft.id && !attendanceDirty && seededOrganKey !== getOrganSelectionKey(draft.organ_ids);
+}
+
+export function seedAttendanceFromOrgans() {
+    const currentKey = getOrganSelectionKey(draft.organ_ids);
+    if (lastAutoStudents.length > 0) {
+        const autoNorms = new Set(lastAutoStudents.map(s => normalizeStr(s)));
+        draft.students = (draft.students || []).filter(s => !autoNorms.has(normalizeStr(s)));
+        lastAutoStudents = [];
+    }
+
+    const { members } = resolveOrganRecipients(draft.organ_ids, store.state);
+    if (members.length > 0) {
+        const docAndTae = members.filter(m => m.category === 'DOCENTE' || m.category === 'TAE');
+        const discentes = members.filter(m => m.category === 'DISCENTE');
+
+        draft.attendance = docAndTae.map(m => ({
+            name: m.name,
+            category: m.category,
+            present: true,
+            justified: false
+        }));
+
+        const existingStudents = new Set((draft.students || []).map(s => normalizeStr(s)));
+        const toAdd = discentes
+            .map(d => d.name)
+            .filter(name => name && !existingStudents.has(normalizeStr(name)));
+        if (toAdd.length > 0) {
+            draft.students = [...(draft.students || []), ...toAdd];
+            lastAutoStudents = [...toAdd];
+        }
+        seededOrganKey = currentKey;
+        return;
+    }
+
     const selectedOrgans = (store.state.organs || []).filter(o => (draft.organ_ids || []).includes(o.id));
     const depts = new Set(selectedOrgans.map(o => normalizeStr(o.department)));
-    const employees = store.state.employees || [];
+    const employees = (store.state.employees || []).filter(e => e.active !== false);
 
     const docList = employees.filter(e => {
         const isDoc = normalizeStr(e.role) === 'docente';
@@ -182,20 +256,18 @@ function seedAttendanceFromOrgans() {
         ...docList.map(d => ({ name: d.name, category: 'DOCENTE', present: true, justified: false })),
         ...taeList.map(t => ({ name: t.name, category: 'TAE', present: false, justified: false }))
     ];
+    seededOrganKey = currentKey;
 }
 
 function renderConvocacaoStage(target, onRefresh) {
     const s = store.state;
-    const organs = s.organs || [];
+    const organs = (s.organs || []).filter(o => o && o.active !== false);
     const reservableRooms = (s.rooms || []).filter(r => r.active !== false && r.reservavel !== false);
 
-    // Filtra e-mails dos servidores vinculados aos órgãos/departamentos selecionados
-    const selectedDepts = new Set(
-        organs.filter(o => draft.organ_ids.includes(o.id)).map(o => normalizeStr(o.department))
+    const recipients = resolveOrganRecipients(draft.organ_ids, store.state);
+    const ccMembersPreview = recipients.members.filter(m =>
+        m.email && recipients.ccEmails.some(cc => cc.toLowerCase() === m.email.toLowerCase())
     );
-    const matchedEmails = (s.employees || [])
-        .filter(e => e.email && (selectedDepts.size === 0 || selectedDepts.has(normalizeStr(e.department))))
-        .map(e => e.email.trim());
 
     const convocacaoText = buildConvocacaoText();
 
@@ -238,7 +310,7 @@ function renderConvocacaoStage(target, onRefresh) {
                         <div class="form-group">
                             <label>Local / Sala</label>
                             <select id="conv-room" class="input">
-                                <option value="Remota (Google Meet)">Remota (Google Meet)</option>
+                                <option value="Remota (Google Meet)" ${draft.room_code === 'Remota (Google Meet)' ? 'selected' : ''}>Remota (Google Meet)</option>
                                 ${reservableRooms.map(r => `<option value="${escapeHTML(r.code)}" ${draft.room_code === r.code ? 'selected' : ''}>${escapeHTML(r.code)} — ${escapeHTML(r.old_name || r.category)}</option>`).join('')}
                             </select>
                         </div>
@@ -294,14 +366,16 @@ function renderConvocacaoStage(target, onRefresh) {
                 </div>
                 <div class="card-body form-stack">
                     <div class="info-note">
-                        <strong>Destinatários identificados (${matchedEmails.length}):</strong>
-                        <div class="text-xs mt-xs">${matchedEmails.length ? escapeHTML(matchedEmails.join('; ')) : 'Cadastre servidores em Órgãos & Servidores para preencher os destinatários automaticamente.'}</div>
+                        <div><strong>Para (To — Órgão):</strong> ${recipients.toEmails.length ? `<span class="mono-text">${escapeHTML(recipients.toEmails.join('; '))}</span>` : '<span class="text-muted">Nenhum e-mail institucional cadastrado no órgão</span>'}</div>
+                        <div class="mt-xs"><strong>Em Cópia (CC — ${recipients.ccEmails.length} membro(s)):</strong></div>
+                        <div class="text-xs mt-xs">${ccMembersPreview.length ? escapeHTML(ccMembersPreview.map(m => `${m.name} <${m.email}>`).join('; ')) : 'Vincule membros ao órgão no Organograma para preencher os e-mails em cópia automaticamente.'}</div>
                     </div>
                     <textarea id="conv-preview-text" class="input mono-area" rows="12" readonly>${escapeHTML(convocacaoText)}</textarea>
                     <div class="flex-row flex-wrap gap-sm">
-                        <button type="button" class="btn btn-secondary btn-sm" id="conv-copy-emails"><i class="fa-solid fa-at"></i> Copiar Destinatários</button>
+                        <button type="button" class="btn btn-secondary btn-sm" id="conv-copy-emails"><i class="fa-solid fa-at"></i> Copiar E-mails em Cópia (CC)</button>
                         <button type="button" class="btn btn-secondary btn-sm" id="conv-copy-text"><i class="fa-regular fa-copy"></i> Copiar Texto</button>
-                        <button type="button" class="btn btn-primary btn-sm" id="conv-open-gmail"><i class="fa-solid fa-paper-plane"></i> Abrir Rascunho Gmail</button>
+                        <button type="button" class="btn btn-secondary btn-sm" id="conv-open-mailto"><i class="fa-solid fa-envelope"></i> Abrir no App de E-mail (mailto:)</button>
+                        <button type="button" class="btn btn-primary btn-sm" id="conv-open-gmail"><i class="fa-solid fa-paper-plane"></i> Abrir E-mail no Gmail (Membros em Cópia)</button>
                     </div>
                 </div>
             </div>
@@ -314,15 +388,35 @@ function renderConvocacaoStage(target, onRefresh) {
             draft.organ_ids = Array.from(target.querySelectorAll('.conv-organ-cb:checked')).map(x => x.value);
             draft.is_unified = draft.organ_ids.length >= 2;
             draft.title = getOrgansLabel(draft.organ_ids);
+            if (draft.organ_ids.length === 1) {
+                const organ = organs.find(o => o.id === draft.organ_ids[0]);
+                const meta = getOrganMeta(draft.organ_ids[0], store.state.settings);
+                const wasAutoOrEmpty = !draft.convoker_name || draft.convoker_name === lastAutoHeadName;
+                if (wasAutoOrEmpty) {
+                    draft.convoker_name = meta.head_name || '';
+                    lastAutoHeadName = draft.convoker_name;
+                }
+                if (organ?.head_role) draft.convoker_role = organ.head_role;
+                if (meta.head_gender) draft.convoker_gender = meta.head_gender;
+            } else if (draft.organ_ids.length === 0 && draft.convoker_name === lastAutoHeadName) {
+                draft.convoker_name = '';
+                lastAutoHeadName = '';
+            }
             renderConvocacaoStage(target, onRefresh);
         });
     });
 
     ['#conv-date', '#conv-start', '#conv-end', '#conv-room', '#conv-head-name', '#conv-head-role', '#conv-head-gender'].forEach(sel => {
-        target.querySelector(sel)?.addEventListener('change', () => {
+        const el = target.querySelector(sel);
+        if (!el) return;
+        const onEdit = () => {
             syncCurrentStageInputs(target);
             target.querySelector('#conv-preview-text').value = buildConvocacaoText();
-        });
+        };
+        el.addEventListener('change', onEdit);
+        if (sel === '#conv-head-name' || sel === '#conv-head-role') {
+            el.addEventListener('input', onEdit);
+        }
     });
 
     target.querySelector('#conv-add-pauta')?.addEventListener('click', () => {
@@ -350,22 +444,37 @@ function renderConvocacaoStage(target, onRefresh) {
     });
 
     target.querySelector('#conv-copy-emails')?.addEventListener('click', async () => {
-        if (!matchedEmails.length) return showToast('Nenhum e-mail de destinatário encontrado.', 'warning');
-        await navigator.clipboard.writeText(matchedEmails.join('; '));
-        showToast(`${matchedEmails.length} e-mail(s) copiado(s)!`, 'success');
+        if (!recipients.ccEmails.length) return showToast('Nenhum e-mail de membro em cópia (CC) encontrado para este órgão.', 'warning');
+        await navigator.clipboard.writeText(recipients.ccEmails.join('; '));
+        showToast(`${recipients.ccEmails.length} e-mail(s) em cópia (CC) copiado(s)!`, 'success');
     });
 
     target.querySelector('#conv-copy-text')?.addEventListener('click', async () => {
+        syncCurrentStageInputs(target);
         await navigator.clipboard.writeText(buildConvocacaoText());
         showToast('Texto da convocação copiado!', 'success');
     });
 
-    target.querySelector('#conv-open-gmail')?.addEventListener('click', () => {
+    const getMailLinks = () => {
+        syncCurrentStageInputs(target);
         const subject = `Convocação — ${draft.title || getOrgansLabel(draft.organ_ids)} (${formatDateBR(draft.meeting_date)})`;
         const body = buildConvocacaoText();
-        const bcc = matchedEmails.join(',');
-        const url = `https://mail.google.com/mail/?view=cm&fs=1&bcc=${encodeURIComponent(bcc)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-        window.open(url, '_blank');
+        return buildConvocationEmailLinks({
+            toEmails: recipients.toEmails,
+            ccEmails: recipients.ccEmails,
+            subject,
+            body
+        });
+    };
+
+    target.querySelector('#conv-open-gmail')?.addEventListener('click', () => {
+        const { gmailUrl } = getMailLinks();
+        window.open(gmailUrl, '_blank');
+    });
+
+    target.querySelector('#conv-open-mailto')?.addEventListener('click', () => {
+        const { mailtoUrl } = getMailLinks();
+        window.location.href = mailtoUrl;
     });
 
     target.querySelector('#conv-save-btn')?.addEventListener('click', async () => {
@@ -429,7 +538,7 @@ function renderConvocacaoStage(target, onRefresh) {
     target.querySelector('#conv-to-ata-btn')?.addEventListener('click', () => {
         syncCurrentStageInputs(target);
         draft.stage = 'ata';
-        if (!draft.attendance || draft.attendance.length === 0) {
+        if (shouldReseedAttendance()) {
             seedAttendanceFromOrgans();
         }
         activeStage = 'ata';
@@ -688,35 +797,42 @@ function openAttendanceModal(onDone) {
             const name = modalRoot.querySelector('#att-custom-name').value.trim();
             const category = modalRoot.querySelector('#att-custom-cat').value;
             if (!name) return;
+            attendanceDirty = true;
             draft.attendance.push({ name, category, present: true, justified: false });
             renderList();
         });
 
         modalRoot.querySelector('#att-doc-all').addEventListener('click', () => {
+            attendanceDirty = true;
             draft.attendance.forEach(a => { if (a.category === 'DOCENTE') a.present = true; });
             renderList();
         });
         modalRoot.querySelector('#att-doc-none').addEventListener('click', () => {
+            attendanceDirty = true;
             draft.attendance.forEach(a => { if (a.category === 'DOCENTE') a.present = false; });
             renderList();
         });
         modalRoot.querySelector('#att-tae-all').addEventListener('click', () => {
+            attendanceDirty = true;
             draft.attendance.forEach(a => { if (a.category === 'TAE') a.present = true; });
             renderList();
         });
         modalRoot.querySelector('#att-tae-none').addEventListener('click', () => {
+            attendanceDirty = true;
             draft.attendance.forEach(a => { if (a.category === 'TAE') a.present = false; });
             renderList();
         });
 
         modalRoot.querySelectorAll('.att-present-cb').forEach(cb => {
             cb.addEventListener('change', () => {
+                attendanceDirty = true;
                 draft.attendance[Number(cb.dataset.idx)].present = cb.checked;
                 renderList();
             });
         });
         modalRoot.querySelectorAll('.att-just-cb').forEach(cb => {
             cb.addEventListener('change', () => {
+                attendanceDirty = true;
                 draft.attendance[Number(cb.dataset.idx)].justified = cb.checked;
             });
         });

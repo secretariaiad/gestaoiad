@@ -272,7 +272,83 @@ function renderModPreLoans(target, list, onRefresh) {
     });
 }
 
+export function isSelfUser(targetUser, currentUser) {
+    if (!targetUser || !currentUser) return false;
+    if (currentUser.id && targetUser.id && String(currentUser.id) === String(targetUser.id)) {
+        return true;
+    }
+    const curEmail = String(currentUser.email || '').trim().toLowerCase();
+    const targetEmail = String(targetUser.email || '').trim().toLowerCase();
+    if (curEmail && targetEmail && curEmail === targetEmail) {
+        return true;
+    }
+    return false;
+}
+
+export function canDeleteModUser(targetUser, currentUser) {
+    return Boolean(targetUser && targetUser.id && !isSelfUser(targetUser, currentUser));
+}
+
+function openDeleteUserConfirmModal(targetUser, onConfirmed) {
+    const modalRoot = document.getElementById('modal-root');
+    if (!modalRoot) return;
+
+    modalRoot.innerHTML = `
+        <div class="modal-backdrop active" id="del-user-backdrop">
+            <div class="modal-card">
+                <div class="modal-header">
+                    <h3><i class="fa-solid fa-triangle-exclamation text-danger"></i> Confirmar Exclusão de Usuário</h3>
+                    <button type="button" class="btn-icon" id="del-user-close" aria-label="Fechar"><i class="fa-solid fa-xmark"></i></button>
+                </div>
+                <div class="modal-body form-stack">
+                    <div class="banner-alert banner-danger">
+                        <i class="fa-solid fa-circle-exclamation"></i>
+                        <div>
+                            <strong>Atenção: ação irreversível.</strong> Esta exclusão remove permanentemente o cadastro e o acesso deste usuário em <code>secretaria_usuarios</code>.
+                        </div>
+                    </div>
+
+                    <div class="info-note">
+                        <div><strong>Nome:</strong> ${escapeHTML(targetUser.nome || '—')}</div>
+                        <div><strong>E-mail:</strong> ${escapeHTML(targetUser.email || '—')}</div>
+                        <div><strong>SIAPE / Matrícula:</strong> ${escapeHTML(targetUser.siape || '—')}</div>
+                    </div>
+
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" id="del-user-cancel">Cancelar</button>
+                        <button type="button" class="btn btn-danger" id="del-user-confirm">
+                            <i class="fa-solid fa-trash"></i> Excluir Permanentemente
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    `;
+
+    const close = () => { modalRoot.innerHTML = ''; };
+    modalRoot.querySelector('#del-user-close')?.addEventListener('click', close);
+    modalRoot.querySelector('#del-user-cancel')?.addEventListener('click', close);
+    modalRoot.querySelector('#del-user-backdrop')?.addEventListener('click', (e) => {
+        if (e.target.id === 'del-user-backdrop') close();
+    });
+
+    const confirmBtn = modalRoot.querySelector('#del-user-confirm');
+    confirmBtn?.addEventListener('click', async () => {
+        confirmBtn.disabled = true;
+        confirmBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Excluindo...';
+        const ok = await onConfirmed();
+        if (ok) {
+            close();
+        } else {
+            confirmBtn.disabled = false;
+            confirmBtn.innerHTML = '<i class="fa-solid fa-trash"></i> Excluir Permanentemente';
+        }
+    });
+}
+
 function renderModUsers(target, users, onRefresh) {
+    const currentUser = store.state.sessionUser;
+
     target.innerHTML = `
         <div class="card"><div class="card-body table-wrap">
             ${!users.length ? '<p class="empty-muted">Nenhum usuário carregado de secretaria_usuarios.</p>' : `
@@ -281,6 +357,7 @@ function renderModUsers(target, users, onRefresh) {
                 <tbody>
                     ${users.map(u => {
                         const adminEfetivo = isSecretariaAdmin(u);
+                        const self = isSelfUser(u, currentUser);
                         return `
                             <tr>
                                 <td><strong>${escapeHTML(u.nome)}</strong></td>
@@ -292,6 +369,11 @@ function renderModUsers(target, users, onRefresh) {
                                     ${u.status !== 'aprovado' ? `<button class="btn btn-xs btn-primary" data-approve-usr="${escapeHTML(u.id)}">Aprovar</button>` : ''}
                                     ${u.status !== 'rejeitado' ? `<button class="btn btn-xs btn-ghost text-danger" data-reject-usr="${escapeHTML(u.id)}">Recusar</button>` : ''}
                                     ${u.status === 'aprovado' ? `<button class="btn btn-xs btn-secondary" data-toggle-adm="${escapeHTML(u.id)}" data-cur="${u.is_admin ? '1' : '0'}">${u.is_admin ? 'Remover Admin' : 'Tornar Admin'}</button>` : ''}
+                                    ${self
+                                        ? '<span class="badge badge-info" title="Conta atualmente conectada">Você</span>'
+                                        : (canDeleteModUser(u, currentUser)
+                                            ? `<button type="button" class="btn btn-xs btn-danger" data-delete-usr="${escapeHTML(u.id)}" title="Excluir usuário permanentemente"><i class="fa-solid fa-trash"></i> Excluir</button>`
+                                            : '')}
                                 </td>
                             </tr>
                         `;
@@ -351,6 +433,41 @@ function renderModUsers(target, users, onRefresh) {
             } else {
                 showToast(`Erro: ${res.error?.message || 'Execute sql/02_v2_auth_and_rls.sql'}`, 'error');
             }
+        });
+    });
+
+    target.querySelectorAll('[data-delete-usr]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            if (store.isDemoSession()) {
+                showToast('Modo demonstração: exclusão de usuários desabilitada para proteger a base real.', 'info');
+                return;
+            }
+            const uid = btn.dataset.deleteUsr;
+            const targetUser = users.find(u => String(u.id) === String(uid));
+            if (!targetUser) return;
+            if (!canDeleteModUser(targetUser, store.state.sessionUser)) {
+                showToast('Você não pode excluir o próprio usuário conectado.', 'warning');
+                return;
+            }
+
+            openDeleteUserConfirmModal(targetUser, async () => {
+                const res = await authService.excluirUsuario(targetUser.id);
+                if (res.success) {
+                    store.state.pendingUsers = (store.state.pendingUsers || []).filter(u => String(u.id) !== String(targetUser.id));
+                    await store.logAudit(
+                        'MOD_DELETE_USER',
+                        `Usuário excluído: ${targetUser.nome || ''} (${targetUser.email || ''} • SIAPE ${targetUser.siape || '—'})`,
+                        'secretaria_usuarios',
+                        targetUser.id
+                    );
+                    await store.loadAllAdminData();
+                    showToast(`Usuário ${targetUser.nome || targetUser.email} excluído com sucesso.`, 'success');
+                    onRefresh();
+                    return true;
+                }
+                showToast(`Erro ao excluir: ${res.error?.message || 'Execute sql/02_v2_auth_and_rls.sql'}`, 'error');
+                return false;
+            });
         });
     });
 }

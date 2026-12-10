@@ -260,5 +260,22 @@ export const authService = {
         });
         if (!res.error) return { success: true };
         return { success: false, error: res.error };
+    },
+
+    async excluirUsuario(userId) {
+        if (!userId) {
+            return { success: false, error: { message: 'ID de usuário inválido.' } };
+        }
+        const res = await supabaseClient.rpc('v2_excluir_usuario_secretaria', { user_id: userId });
+        if (!res.error) return { success: true };
+        const msg = res.error?.message || '';
+        const isMissingRpc = res.error?.status === 404 || res.error?.missingTable || /v2_excluir_usuario_secretaria|PGRST202|42883/i.test(msg);
+        return {
+            success: false,
+            missingRpc: isMissingRpc,
+            error: isMissingRpc
+                ? { ...res.error, message: 'Função RPC v2_excluir_usuario_secretaria ainda não aplicada no Supabase. Execute sql/02_v2_auth_and_rls.sql.' }
+                : res.error
+        };
     }
 };

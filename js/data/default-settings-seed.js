@@ -18,7 +18,8 @@ export const DEFAULT_SETTINGS_SEED = {
         google_calendar_webhook_url: '',
         google_calendar_enabled: false,
         gemini_enabled: false
-    }
+    },
+    organs_meta: {}
 };
 
 export const DEFAULT_SEMESTERS_SEED = [

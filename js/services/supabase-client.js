@@ -44,8 +44,9 @@ class PostOnlySupabaseClient {
     }
 
     _isMissingTableError(status, body) {
-        if (status === 404) return true;
         const text = typeof body === 'string' ? body : JSON.stringify(body || {});
+        if (body?.code === 'PGRST202' || text.includes('PGRST202')) return false;
+        if (status === 404) return true;
         return text.includes('PGRST205') || text.includes('42P01') || text.includes('does not exist');
     }
 
@@ -54,7 +55,7 @@ class PostOnlySupabaseClient {
         if (method === 'PATCH' || method === 'DELETE') {
             throw new Error(`Operação HTTP bloqueada pela política POST-only: ${method}`);
         }
-        const isV2Table = path.startsWith('v2_') || path.startsWith('rpc/v2_');
+        const isV2Table = path.startsWith('v2_') || path.startsWith('rpc/v2_mark_') || path.startsWith('rpc/v2_set_');
         let res;
         try {
             res = await fetch(`${this.url}/rest/v1/${path}`, {

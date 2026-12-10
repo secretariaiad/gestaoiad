@@ -23,10 +23,22 @@ import {
     timesOverlap
 } from '../js/services/calendar-sync.js';
 import { answerLocally, askAssistant } from '../js/services/ai-engine.js';
-import { buildMeetingTexts } from '../js/modules/meetings.js';
+import { buildMeetingTexts, applyPreselectedOrgan, seedAttendanceFromOrgans } from '../js/modules/meetings.js';
+import { renderRoomsAndKeys, renderRoomsCatalog } from '../js/modules/academic-people.js';
+import {
+    buildConvocationEmailLinks,
+    buildOrganTree,
+    buildUpdatedOrganMeta,
+    flattenOrganTree,
+    getDescendantIds,
+    getOrganMeta,
+    resolveOrganRecipients
+} from '../js/utils/organs-tree.js';
 import { parseCSVGrade } from '../js/modules/agenda.js';
 import { parseSigaRequisitionText } from '../js/modules/operations.js';
-import { getAllowedRoutesSet, getVisibleNavGroups } from '../js/app.js';
+import { getAllowedRoutesSet, getDefaultRoute, getMobileBottomNavItems, getVisibleNavGroups } from '../js/app.js';
+import { computeLandingLiveSummary, getCurrentShiftInfo, renderLanding } from '../js/modules/landing.js';
+import { canDeleteModUser, isSelfUser } from '../js/modules/moderation.js';
 import { buildCleanSEIHtml } from '../js/services/docx-export.js';
 import { dateToExtendedPT, numberToTextPT, timeToExtendedPT } from '../js/utils/date-extended.js';
 import {
@@ -638,8 +650,9 @@ await test('24. Menu Lateral Admin vs. Usuário Simples/Visitante (sem Dados e C
 
     const publicGroups = getVisibleNavGroups(false);
     const publicItems = publicGroups.flatMap(g => g.items.map(i => i.id));
-    assert.deepEqual(publicItems, ['agenda', 'minhas-solicitacoes']);
+    assert.deepEqual(publicItems, ['inicio', 'agenda', 'minhas-solicitacoes']);
     const publicRoutes = getAllowedRoutesSet(false);
+    assert.equal(publicRoutes.has('inicio'), true);
     assert.equal(publicRoutes.has('dashboard'), false);
     assert.equal(publicRoutes.has('almoxarifado'), false);
     assert.equal(publicRoutes.has('moderacao'), false);
@@ -714,6 +727,306 @@ await test('25. Casos de borda: timezone no Mural, XSS em mídia, multi-dia 15 s
     const rGemNoKey = await askAssistant({ question: 'Resumo', mode: 'gemini', apiKey: '' }, lateState);
     assert.equal(rGemNoKey.source, 'local');
     assert.ok(rGemNoKey.fallbackReason);
+});
+
+await test('26. Salas e Espaços do IAD: remoção de Controle Rápido de Chaves e título sem (101)', () => {
+    assert.equal(renderRoomsAndKeys, renderRoomsCatalog);
+
+    const acadSrc = fs.readFileSync(path.join(ROOT, 'js', 'modules', 'academic-people.js'), 'utf8');
+    assert.equal(acadSrc.includes('Controle Rápido de Chaves'), false);
+    assert.equal(acadSrc.includes('btn-new-key'), false);
+    assert.equal(acadSrc.includes('openNewKeyModal'), false);
+    assert.equal(acadSrc.includes('openDeliverKeyModal'), false);
+    assert.equal(/Salas\s*\(/.test(acadSrc), false);
+    assert.equal(acadSrc.includes('<th>Espaço Especial</th>'), false);
+    assert.ok(acadSrc.includes('Salas e Espaços do IAD'));
+
+    const hubsSrc = fs.readFileSync(path.join(ROOT, 'js', 'modules', 'hubs.js'), 'utf8');
+    const appSrc = fs.readFileSync(path.join(ROOT, 'js', 'app.js'), 'utf8');
+    assert.ok(hubsSrc.includes('Salas do IAD'));
+    assert.ok(appSrc.includes('Salas do IAD'));
+    assert.ok(appSrc.includes('salas-chaves'));
+});
+
+await test('27. Organograma hierárquico: árvore, ciclos, órfãos, descendentes, portaria e última edição', () => {
+    const tree = buildOrganTree(IAD_ORGANS_SEED);
+    assert.equal(tree.length, 1);
+    assert.equal(tree[0].id, 'direcao-iad');
+    assert.equal(tree[0].children.length, 6);
+
+    const dav = tree[0].children.find(c => c.id === 'dept-artes-visuais');
+    assert.ok(dav);
+    const colAvLic = dav.children.find(c => c.id === 'col-av-lic');
+    assert.ok(colAvLic);
+    assert.equal(colAvLic.children.length, 1);
+    assert.equal(colAvLic.children[0].id, 'nde-av-lic');
+
+    const descDav = getDescendantIds(IAD_ORGANS_SEED, 'dept-artes-visuais');
+    assert.ok(descDav.has('col-av-lic'));
+    assert.ok(descDav.has('nde-av-lic'));
+    assert.ok(descDav.has('col-av-bach'));
+    assert.ok(descDav.has('nde-av-bach'));
+    assert.equal(descDav.has('dept-musica'), false);
+
+    // Proteção contra ciclos, nó órfão e inativo
+    const edgeOrgans = [
+        { id: 'a', name: 'A', organ_type: 'Direção', parent_id: 'b', department: 'IAD', sort_order: 1, active: true },
+        { id: 'b', name: 'B', organ_type: 'Departamento', parent_id: 'a', department: 'IAD', sort_order: 2, active: true },
+        { id: 'orphan', name: 'Órfão', organ_type: 'NDE', parent_id: 'nao-existe', department: 'IAD', sort_order: 3, active: true },
+        { id: 'inactive', name: 'Inativo', organ_type: 'Outro', parent_id: null, department: 'IAD', sort_order: 4, active: false }
+    ];
+    const edgeTree = buildOrganTree(edgeOrgans);
+    const flatEdge = flattenOrganTree(edgeTree).map(x => x.organ.id);
+    assert.equal(flatEdge.length, 3);
+    assert.ok(flatEdge.includes('a'));
+    assert.ok(flatEdge.includes('b'));
+    assert.ok(flatEdge.includes('orphan'));
+    assert.equal(flatEdge.includes('inactive'), false);
+
+    // Edição com portaria + histórico + data da última edição
+    const settings = { organs_meta: {} };
+    const meta1 = buildUpdatedOrganMeta('nde-av-lic', settings, {
+        portaria: 'Portaria IAD nº 10/2026',
+        head_name: 'Prof.ª Ana Paula',
+        head_gender: 'F',
+        members: [{ id: 'm1', name: 'Prof.ª Ana Paula', email: 'ana@ufjf.br', category: 'DOCENTE' }],
+        editedBy: 'Secretaria IAD',
+        nowISO: '2026-08-10T14:00:00.000Z'
+    });
+    settings.organs_meta['nde-av-lic'] = meta1;
+
+    const meta2 = buildUpdatedOrganMeta('nde-av-lic', settings, {
+        portaria: 'Portaria IAD nº 25/2026',
+        members: [
+            { id: 'm1', name: 'Prof.ª Ana Paula', email: 'ana@ufjf.br', category: 'DOCENTE' },
+            { id: 'm2', name: 'Prof. Bruno', email: 'bruno@ufjf.br', category: 'DOCENTE' }
+        ],
+        editedBy: 'Direção',
+        nowISO: '2026-09-01T10:30:00.000Z'
+    });
+    settings.organs_meta['nde-av-lic'] = meta2;
+
+    const readBack = getOrganMeta('nde-av-lic', settings);
+    assert.equal(readBack.portaria, 'Portaria IAD nº 25/2026');
+    assert.equal(readBack.last_edited_at, '2026-09-01T10:30:00.000Z');
+    assert.equal(readBack.last_edited_by, 'Direção');
+    assert.equal(readBack.portaria_history.length, 2);
+    assert.equal(readBack.portaria_history[0].portaria, 'Portaria IAD nº 25/2026');
+    assert.equal(readBack.portaria_history[1].portaria, 'Portaria IAD nº 10/2026');
+});
+
+await test('28. Convocação de NDE específico (nde-av-lic): resolveOrganRecipients em CC sem vazar outros órgãos e links Gmail/mailto', () => {
+    const mockState = {
+        organs: IAD_ORGANS_SEED,
+        settings: {
+            organs_meta: {
+                'nde-av-lic': {
+                    portaria: 'Portaria IAD nº 12/2026',
+                    last_edited_at: '2026-09-10T15:00:00.000Z',
+                    head_name: 'Prof.ª Mariana Costa',
+                    head_gender: 'F',
+                    members: [
+                        { id: 'm1', name: 'Prof.ª Mariana Costa', email: 'mariana.av@ufjf.br', category: 'DOCENTE', role: 'Presidente' },
+                        { id: 'm2', name: 'Discente Lucas', email: 'lucas.discente@ufjf.br', category: 'DISCENTE', role: 'Representante' },
+                        { id: 'm3', name: 'Coordenação AV', email: 'coord.licartesvisuais@ufjf.br', category: 'DOCENTE', role: 'Institucional' }
+                    ]
+                },
+                'col-av-lic': {
+                    members: [
+                        { id: 'm-col', name: 'Prof. Carlos Colegiado', email: 'carlos.col@ufjf.br', category: 'DOCENTE' }
+                    ]
+                }
+            }
+        },
+        employees: [
+            { id: 'emp-1', name: 'Prof. Bruno NDE', role: 'DOCENTE', department: 'Departamento de Artes Visuais', organ_id: 'nde-av-lic', email: 'bruno.nde@ufjf.br', active: true },
+            { id: 'emp-2', name: 'Prof. Outro Bacharelado', role: 'DOCENTE', department: 'Departamento de Artes Visuais', organ_id: 'col-av-bach', email: 'outro.bach@ufjf.br', active: true },
+            { id: 'emp-3', name: 'Prof. Inativo', role: 'DOCENTE', department: 'Departamento de Artes Visuais', organ_id: 'nde-av-lic', email: 'inativo@ufjf.br', active: false }
+        ]
+    };
+
+    const resolved = resolveOrganRecipients(['nde-av-lic'], mockState);
+    assert.deepEqual(resolved.toEmails, ['coord.licartesvisuais@ufjf.br']);
+    assert.deepEqual(resolved.ccEmails, ['mariana.av@ufjf.br', 'lucas.discente@ufjf.br', 'bruno.nde@ufjf.br']);
+    assert.equal(resolved.ccEmails.includes('carlos.col@ufjf.br'), false);
+    assert.equal(resolved.ccEmails.includes('outro.bach@ufjf.br'), false);
+    assert.equal(resolved.ccEmails.includes('inativo@ufjf.br'), false);
+    assert.equal(resolved.ccEmails.includes('coord.licartesvisuais@ufjf.br'), false);
+
+    const { gmailUrl, mailtoUrl } = buildConvocationEmailLinks({
+        toEmails: resolved.toEmails,
+        ccEmails: resolved.ccEmails,
+        subject: 'Convocação — NDE da Licenciatura em Artes Visuais',
+        body: 'Prezados membros, convocamos para reunião.'
+    });
+
+    const parsedGmail = new URL(gmailUrl);
+    assert.equal(parsedGmail.searchParams.get('view'), 'cm');
+    assert.equal(parsedGmail.searchParams.get('to'), 'coord.licartesvisuais@ufjf.br');
+    assert.equal(parsedGmail.searchParams.get('cc'), 'mariana.av@ufjf.br,lucas.discente@ufjf.br,bruno.nde@ufjf.br');
+    assert.ok(mailtoUrl.startsWith('mailto:coord.licartesvisuais@ufjf.br?cc='));
+    assert.ok(mailtoUrl.includes(encodeURIComponent('mariana.av@ufjf.br,lucas.discente@ufjf.br,bruno.nde@ufjf.br')));
+
+    // Testa pré-seleção de órgão ao clicar em Convocar no Organograma
+    const origOrgans = store.state.organs;
+    const origSettings = store.state.settings;
+    store.state.organs = IAD_ORGANS_SEED;
+    store.state.settings = mockState.settings;
+    try {
+        assert.equal(applyPreselectedOrgan('nde-av-lic'), true);
+        seedAttendanceFromOrgans();
+        const texts = buildMeetingTexts();
+        assert.match(texts.convocacao, /NDE DA LICENCIATURA EM ARTES VISUAIS/);
+        assert.match(texts.convocacao, /Prof\.ª Mariana Costa/);
+        assert.match(texts.ataClosing, /Prof\.ª Mariana Costa/);
+        assert.match(texts.ataClosing, /Discente Lucas/);
+        assert.equal(texts.ataClosing.includes('Prof. Carlos Colegiado'), false);
+    } finally {
+        store.state.organs = origOrgans;
+        store.state.settings = origSettings;
+    }
+});
+
+await test('29. Hidratação de órgãos preserva desativados e preenche e-mails nulos do SQL a partir da seed oficial', () => {
+    const origOrgans = store.state.organs;
+    try {
+        const sqlRows = IAD_ORGANS_SEED.map(o => ({
+            ...o,
+            email: o.id === 'nde-av-bach' ? '' : null,
+            active: o.id === 'nde-moda' ? false : true
+        }));
+        store._hydrateCollection('organs', { data: sqlRows, error: null }, IAD_ORGANS_SEED, 'id');
+
+        const ndeAvLic = store.state.organs.find(o => o.id === 'nde-av-lic');
+        const ndeAvBach = store.state.organs.find(o => o.id === 'nde-av-bach');
+        const ndeModa = store.state.organs.find(o => o.id === 'nde-moda');
+
+        assert.equal(ndeAvLic.email, 'coord.licartesvisuais@ufjf.br');
+        assert.equal(ndeAvBach.email, '');
+        assert.equal(ndeModa.active, false);
+
+        const treeIds = flattenOrganTree(buildOrganTree(store.state.organs)).map(n => n.organ.id);
+        assert.equal(treeIds.includes('nde-moda'), false);
+        assert.equal(treeIds.includes('nde-av-lic'), true);
+    } finally {
+        store.state.organs = origOrgans;
+    }
+});
+
+await test('30. Página Inicial (landing.js): rota padrão inicio para visitante, landing-mode sem acesso admin e card Agora no IAD', () => {
+    assert.equal(getDefaultRoute(false, null), 'inicio');
+    assert.equal(getDefaultRoute(false, { id: 'u1', email: 'docente@ufjf.br' }), 'agenda');
+    assert.equal(getDefaultRoute(true, { id: 'adm1', is_admin: true }), 'dashboard');
+    assert.equal(typeof renderLanding, 'function');
+
+    const appSrc = fs.readFileSync(path.join(ROOT, 'js', 'app.js'), 'utf8');
+    const cssSrc = fs.readFileSync(path.join(ROOT, 'css', 'style.css'), 'utf8');
+    const landingSrc = fs.readFileSync(path.join(ROOT, 'js', 'modules', 'landing.js'), 'utf8');
+
+    assert.match(appSrc, /isLandingMode\s*=\s*currentRoute\s*===\s*'inicio'\s*&&\s*!user/);
+    assert.match(appSrc, /classList\.toggle\('landing-mode',\s*isLandingMode\)/);
+    assert.match(cssSrc, /\.app-shell\.landing-mode\s+\.app-sidebar/);
+    assert.match(cssSrc, /prefers-reduced-motion/);
+    assert.match(cssSrc, /landingSpiralFloat/);
+    assert.match(landingSrc, /Secretaria Virtual do IAD/);
+    assert.match(landingSrc, /Campus Universitário, Bairro Martelos/);
+    assert.match(landingSrc, /secretaria\.iad@ufjf\.br/);
+
+    // Turnos oficiais e cálculo ao vivo via computeFreeSlotsForDate
+    assert.equal(getCurrentShiftInfo(new Date('2026-08-10T09:30:00')).label, 'Manhã 08h–12h');
+    assert.equal(getCurrentShiftInfo(new Date('2026-08-10T15:00:00')).label, 'Tarde 14h–18h');
+    assert.equal(getCurrentShiftInfo(new Date('2026-08-10T19:45:00')).label, 'Noite 18h–22h');
+    assert.equal(getCurrentShiftInfo(new Date('2026-08-10T23:00:00')).label, 'Fora do expediente');
+
+    const mockState = {
+        rooms: ROOMS_SEED.slice(0, 4), // 4 salas: A01, A02, A03, A04 (todas reserváveis)
+        semesters: [{ id: 'sem-1', title: '2026.2', start_date: '2026-08-03', end_date: '2026-12-12', holidays: [], is_active: true }],
+        classes: [{ id: 'c1', semester_id: 'sem-1', day_of_week: 'Segunda', start_time: '08:00', end_time: '12:00', subject: 'Desenho', room_code: 'A01', active: true }],
+        classExceptions: [],
+        bookings: [{ id: 'b1', room_code: 'A02', booking_date: '2026-08-10', start_time: '09:00', end_time: '11:00', title: 'Reunião', status: 'confirmado' }]
+    };
+    const live = computeLandingLiveSummary(mockState, new Date('2026-08-10T10:00:00'));
+    assert.equal(live.shift.label, 'Manhã 08h–12h');
+    assert.equal(live.totalReservable, 4);
+    assert.equal(live.freeNowCount, 2); // A03 e A04 livres às 10:00
+    assert.deepEqual(live.sampleRooms, ['A03', 'A04']);
+});
+
+await test('31. Moderação: RPC POST-only v2_excluir_usuario_secretaria, authService.excluirUsuario e bloqueio de auto-exclusão', async () => {
+    const sqlSrc = fs.readFileSync(path.join(ROOT, 'sql', '02_v2_auth_and_rls.sql'), 'utf8');
+    assert.match(sqlSrc, /CREATE OR REPLACE FUNCTION public\.v2_excluir_usuario_secretaria\s*\(user_id UUID\)/);
+    assert.match(sqlSrc, /DELETE FROM public\.secretaria_usuarios[\s\S]*WHERE id = user_id/);
+    assert.match(sqlSrc, /GRANT EXECUTE ON FUNCTION public\.v2_excluir_usuario_secretaria\(UUID\) TO anon, authenticated;/);
+
+    const modSrc = fs.readFileSync(path.join(ROOT, 'js', 'modules', 'moderation.js'), 'utf8');
+    assert.match(modSrc, /data-delete-usr/);
+    assert.match(modSrc, /MOD_DELETE_USER/);
+    assert.match(modSrc, /Confirmar Exclusão de Usuário/);
+
+    // Bloqueio de auto-exclusão por ID ou por e-mail
+    const curUser = { id: 'uuid-admin', email: 'secretaria@ufjf.br' };
+    assert.equal(isSelfUser({ id: 'uuid-admin', email: 'outro@ufjf.br' }, curUser), true);
+    assert.equal(isSelfUser({ id: 'uuid-2', email: 'SECRETARIA@ufjf.br' }, curUser), true);
+    assert.equal(canDeleteModUser({ id: 'uuid-admin', email: 'secretaria@ufjf.br' }, curUser), false);
+    assert.equal(canDeleteModUser({ id: 'uuid-2', email: 'docente@ufjf.br' }, curUser), true);
+
+    // authService.excluirUsuario usa POST /rpc/v2_excluir_usuario_secretaria (zero DELETE)
+    const origFetch = globalThis.fetch;
+    const origPreview = supabaseClient.previewMode;
+    supabaseClient.setPreviewMode(false);
+    const calls = [];
+    globalThis.fetch = async (url, opts) => {
+        calls.push({ url, method: opts.method, body: JSON.parse(opts.body) });
+        if (calls.length === 1) {
+            return new Response(null, { status: 204 });
+        }
+        return new Response(JSON.stringify({ code: 'PGRST202', message: 'Could not find the function public.v2_excluir_usuario_secretaria' }), { status: 404 });
+    };
+    try {
+        const okRes = await authService.excluirUsuario('uuid-2');
+        assert.equal(okRes.success, true);
+        assert.equal(calls[0].method, 'POST');
+        assert.match(calls[0].url, /\/rest\/v1\/rpc\/v2_excluir_usuario_secretaria$/);
+        assert.deepEqual(calls[0].body, { user_id: 'uuid-2' });
+
+        const missingRes = await authService.excluirUsuario('uuid-3');
+        assert.equal(missingRes.success, false);
+        assert.equal(missingRes.missingRpc, true);
+        assert.match(missingRes.error.message, /02_v2_auth_and_rls\.sql/);
+        assert.equal(supabaseClient.previewMode, false);
+    } finally {
+        globalThis.fetch = origFetch;
+        supabaseClient.setPreviewMode(origPreview);
+    }
+});
+
+await test('32. Experiência Mobile: #mobile-bottom-nav, #mobile-drawer-backdrop, meta tags e font-size 16px no CSS mobile', () => {
+    const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    const css = fs.readFileSync(path.join(ROOT, 'css', 'style.css'), 'utf8');
+
+    assert.match(html, /viewport-fit=cover/);
+    assert.match(html, /<meta name="theme-color" content="#1E1E1E">/);
+    assert.match(html, /<meta name="apple-mobile-web-app-capable" content="yes">/);
+    assert.match(html, /<meta name="mobile-web-app-capable" content="yes">/);
+    assert.match(html, /id="mobile-drawer-backdrop"/);
+    assert.match(html, /id="mobile-bottom-nav"/);
+
+    assert.match(css, /@media\s*\(max-width:\s*768px\)[\s\S]*overflow-x:\s*clip/);
+    assert.match(css, /\.app-shell:not\(\.landing-mode\)\s+\.landing-topbar/);
+    assert.match(css, /@media\s*\(max-width:\s*768px\)[\s\S]*input,\s*select,\s*textarea[^{]*\{[^}]*font-size:\s*16px/);
+    assert.match(css, /@media\s*\(max-width:\s*480px\)/);
+    assert.match(css, /\.mobile-bottom-nav/);
+    assert.match(css, /safe-area-inset-bottom/);
+
+    const adminBottom = getMobileBottomNavItems(true, { id: 'adm' }, 5);
+    assert.deepEqual(adminBottom.map(i => i.id), ['dashboard', 'agenda', 'requisicoes', 'moderacao', 'menu']);
+    assert.equal(adminBottom.find(i => i.id === 'moderacao').badge, 5);
+
+    const visitorBottom = getMobileBottomNavItems(false, null, 0);
+    assert.deepEqual(visitorBottom.map(i => i.id), ['inicio', 'agenda', 'minhas-solicitacoes', 'auth']);
+
+    const userBottom = getMobileBottomNavItems(false, { id: 'u1' }, 0);
+    assert.deepEqual(userBottom.map(i => i.id), ['inicio', 'agenda', 'minhas-solicitacoes', 'logout']);
 });
 
 console.log(`\nConcluído: ${passed} suíte(s) executada(s) com 100% de sucesso!`);

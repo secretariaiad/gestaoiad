@@ -13,6 +13,7 @@ import { authService, createDemoUser, getUserRoleLabel, isLocalDemoEnabled, isSe
 import { supabaseClient } from './services/supabase-client.js';
 import { IAD_DEPARTMENTS } from './data/iad-organs-seed.js';
 import { renderDashboard } from './modules/dashboard.js';
+import { renderLanding } from './modules/landing.js';
 import { renderAgenda, renderHorarios, openBookingModal } from './modules/agenda.js';
 import { renderPortalRequests } from './modules/portal-requests.js';
 import { renderModeration } from './modules/moderation.js';
@@ -25,8 +26,9 @@ import { escapeHTML, normalizeStr, showToast } from './utils/dom.js';
 const THEME_KEY = 'iad_v2_theme';
 const SIDEBAR_GROUPS_KEY = 'iad_v2_nav_groups';
 
-let currentRoute = 'agenda';
+let currentRoute = 'inicio';
 let routeParams = {};
+let isHydratingSession = false;
 
 const ADMIN_DIRECT_SUBROUTES = {
     emprestimos: 'secretaria',
@@ -71,6 +73,7 @@ const PUBLIC_NAV_GROUPS = [
         id: 'portal',
         label: 'Acesso Público & Solicitações',
         items: [
+            { id: 'inicio', label: 'Início', icon: 'fa-house' },
             { id: 'agenda', label: 'Salas Vagas & Agenda', icon: 'fa-calendar-check' },
             { id: 'minhas-solicitacoes', label: 'Minhas Solicitações', icon: 'fa-clipboard-list' }
         ]
@@ -90,9 +93,34 @@ export function getAllowedRoutesSet(isAdmin = store.state.isAdmin) {
     return routes;
 }
 
+export function getDefaultRoute(isAdmin = store.state.isAdmin, sessionUser = store.state.sessionUser) {
+    if (isAdmin) return 'dashboard';
+    return sessionUser ? 'agenda' : 'inicio';
+}
+
+export function getMobileBottomNavItems(isAdmin = store.state.isAdmin, sessionUser = store.state.sessionUser, pendingModCount = 0) {
+    if (isAdmin) {
+        return [
+            { type: 'route', id: 'dashboard', label: 'Painel', icon: 'fa-house' },
+            { type: 'route', id: 'agenda', label: 'Agenda', icon: 'fa-calendar-check' },
+            { type: 'route', id: 'requisicoes', label: 'Requisições', icon: 'fa-clipboard-list' },
+            { type: 'route', id: 'moderacao', label: 'Moderação', icon: 'fa-user-shield', badge: pendingModCount },
+            { type: 'action', id: 'menu', label: 'Menu', icon: 'fa-bars' }
+        ];
+    }
+    return [
+        { type: 'route', id: 'inicio', label: 'Início', icon: 'fa-house' },
+        { type: 'route', id: 'agenda', label: 'Agenda', icon: 'fa-calendar-check' },
+        { type: 'route', id: 'minhas-solicitacoes', label: 'Solicitações', icon: 'fa-clipboard-list' },
+        sessionUser
+            ? { type: 'action', id: 'logout', label: 'Sair', icon: 'fa-right-from-bracket' }
+            : { type: 'action', id: 'auth', label: 'Entrar', icon: 'fa-right-to-bracket' }
+    ];
+}
+
 export function navigateTo(route, params = {}) {
     const allowed = getAllowedRoutesSet();
-    const target = allowed.has(route) ? route : (store.state.isAdmin ? 'dashboard' : 'agenda');
+    const target = allowed.has(route) ? route : getDefaultRoute();
     currentRoute = target;
     routeParams = params;
     if (window.location.hash !== `#${target}`) {
@@ -112,6 +140,13 @@ function renderCurrentView() {
     host.classList.add('view-enter');
 
     switch (currentRoute) {
+        case 'inicio':
+            renderLanding(host, {
+                onOpenAgenda: (initialTab = 'timeline') => navigateTo('agenda', { initialTab }),
+                onOpenAuth: () => (store.state.sessionUser ? navigateTo(getDefaultRoute()) : openAuthModal()),
+                onToggleTheme: () => toggleTheme()
+            });
+            break;
         case 'dashboard': renderDashboard(host, navigateTo, routeParams); break;
         case 'moderacao': renderModeration(host, routeParams); break;
         case 'agenda': renderAgenda(host, routeParams); break;
@@ -122,10 +157,10 @@ function renderCurrentView() {
         case 'estagios': renderInternships(host); break;
         case 'requisicoes': renderRequisitions(host); break;
         case 'assistente-ia': renderAIAssistant(host); break;
-        case 'consultas': renderConsultasHub(host, routeParams); break;
-        case 'salas-chaves': renderConsultasHub(host, { tab: 'salas-chaves', ...routeParams }); break;
-        case 'orgaos-pessoas': renderConsultasHub(host, { tab: 'orgaos-pessoas', ...routeParams }); break;
-        case 'catalogo': renderConsultasHub(host, { tab: 'catalogo', ...routeParams }); break;
+        case 'consultas': renderConsultasHub(host, { ...routeParams, onNavigate: navigateTo }); break;
+        case 'salas-chaves': renderConsultasHub(host, { tab: 'salas-chaves', ...routeParams, onNavigate: navigateTo }); break;
+        case 'orgaos-pessoas': renderConsultasHub(host, { tab: 'orgaos-pessoas', ...routeParams, onNavigate: navigateTo }); break;
+        case 'catalogo': renderConsultasHub(host, { tab: 'catalogo', ...routeParams, onNavigate: navigateTo }); break;
         case 'secretaria': renderSecretariaHub(host, routeParams); break;
         case 'emprestimos': renderSecretariaHub(host, { tab: 'emprestimos', ...routeParams }); break;
         case 'reunioes': renderSecretariaHub(host, { tab: 'reunioes', ...routeParams }); break;
@@ -136,10 +171,62 @@ function renderCurrentView() {
     }
 }
 
+function renderMobileBottomNav({ isLandingMode, pendingModCount, user, highlightedRoute }) {
+    const bottomNav = document.getElementById('mobile-bottom-nav');
+    if (!bottomNav) return;
+
+    if (isLandingMode) {
+        bottomNav.classList.add('hidden');
+        bottomNav.innerHTML = '';
+        return;
+    }
+
+    const items = getMobileBottomNavItems(store.state.isAdmin, user, pendingModCount);
+    bottomNav.classList.remove('hidden');
+    bottomNav.innerHTML = items.map(it => {
+        const active = it.type === 'route' && highlightedRoute === it.id;
+        const badge = it.badge > 0 ? `<span class="mobile-nav-badge">${it.badge}</span>` : '';
+        return `
+            <button type="button" class="mobile-bottom-btn ${active ? 'active' : ''}" data-mobile-type="${it.type}" data-mobile-id="${it.id}">
+                <span class="mobile-bottom-icon">
+                    <i class="fa-solid ${it.icon}"></i>
+                    ${badge}
+                </span>
+                <span class="mobile-bottom-label">${escapeHTML(it.label)}</span>
+            </button>
+        `;
+    }).join('');
+
+    bottomNav.querySelectorAll('.mobile-bottom-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const { mobileType, mobileId } = btn.dataset;
+            if (mobileType === 'route') {
+                navigateTo(mobileId);
+            } else if (mobileId === 'menu') {
+                toggleMobileSidebar();
+            } else if (mobileId === 'auth') {
+                openAuthModal();
+            } else if (mobileId === 'logout') {
+                authService.logout();
+                window.location.reload();
+            }
+        });
+    });
+}
+
 function renderAppChrome() {
     const s = store.state;
     const user = s.sessionUser;
     const groups = getVisibleNavGroups();
+    const isLandingMode = currentRoute === 'inicio' && !user;
+
+    const shell = document.getElementById('app-shell');
+    if (shell) {
+        shell.classList.toggle('landing-mode', isLandingMode);
+    }
+    if (isLandingMode) {
+        closeMobileSidebar();
+    }
 
     let savedCollapsed = {};
     try { savedCollapsed = JSON.parse(localStorage.getItem(SIDEBAR_GROUPS_KEY) || '{}'); } catch (_) {}
@@ -235,6 +322,7 @@ function renderAppChrome() {
         previewBanner.classList.toggle('hidden', !s.previewMode);
     }
 
+    renderMobileBottomNav({ isLandingMode, pendingModCount, user, highlightedRoute });
     updateNotificationBell();
 }
 
@@ -474,7 +562,7 @@ function openCommandPalette() {
             { type: 'view', label: 'Bolsistas Autorizados', group: 'Secretaria', id: 'bolsistas', icon: 'fa-key' },
             { type: 'view', label: 'Interrupções Prediais', group: 'Secretaria', id: 'interrupcoes', icon: 'fa-bolt' },
             { type: 'view', label: 'Configurações & Semestres', group: 'Secretaria', id: 'configuracoes', icon: 'fa-sliders' },
-            { type: 'view', label: 'Salas & Chaves', group: 'Consultas', id: 'salas-chaves', icon: 'fa-door-open' },
+            { type: 'view', label: 'Salas do IAD', group: 'Consultas', id: 'salas-chaves', icon: 'fa-door-open' },
             { type: 'view', label: 'Órgãos & Servidores IAD', group: 'Consultas', id: 'orgaos-pessoas', icon: 'fa-sitemap' },
             { type: 'view', label: 'Catálogo Telefônico UFJF', group: 'Consultas', id: 'catalogo', icon: 'fa-address-book' }
         );
@@ -563,43 +651,73 @@ function toggleTheme() {
 }
 
 function updateThemeIcon(theme) {
-    const btn = document.getElementById('btn-theme-toggle');
-    if (!btn) return;
-    btn.innerHTML = theme === 'dark'
+    const iconHtml = theme === 'dark'
         ? '<i class="fa-solid fa-sun"></i>'
         : '<i class="fa-solid fa-moon"></i>';
-    btn.title = theme === 'dark' ? 'Alternar para Tema Claro' : 'Alternar para Tema Escuro';
+    const title = theme === 'dark' ? 'Alternar para Tema Claro' : 'Alternar para Tema Escuro';
+    [document.getElementById('btn-theme-toggle'), document.getElementById('landing-theme-toggle')].forEach(btn => {
+        if (!btn) return;
+        btn.innerHTML = iconHtml;
+        btn.title = title;
+    });
+}
+
+function openMobileSidebar() {
+    document.getElementById('app-sidebar')?.classList.add('mobile-open');
+    document.getElementById('mobile-drawer-backdrop')?.classList.remove('hidden');
 }
 
 function closeMobileSidebar() {
     document.getElementById('app-sidebar')?.classList.remove('mobile-open');
+    document.getElementById('mobile-drawer-backdrop')?.classList.add('hidden');
+}
+
+function toggleMobileSidebar() {
+    const sidebar = document.getElementById('app-sidebar');
+    if (!sidebar) return;
+    if (sidebar.classList.contains('mobile-open')) {
+        closeMobileSidebar();
+    } else {
+        openMobileSidebar();
+    }
 }
 
 async function hydrateSessionAndRoute(usuario, { freshLogin = false } = {}) {
-    store.state.sessionUser = usuario || null;
-    store.state.isAdmin = isSecretariaAdmin(usuario);
+    isHydratingSession = true;
+    try {
+        store.state.sessionUser = usuario || null;
+        store.state.isAdmin = isSecretariaAdmin(usuario);
 
-    if (store.state.isAdmin) {
-        await store.loadAllAdminData();
-    } else if (usuario) {
-        await store.loadUserScopedData(usuario.email);
-    } else {
-        await store.loadPublicData();
+        if (store.state.isAdmin) {
+            await store.loadAllAdminData();
+        } else if (usuario) {
+            await store.loadUserScopedData(usuario.email);
+        } else {
+            await store.loadPublicData();
+        }
+
+        if (usuario?.is_demo && !isLocalDemoEnabled(supabaseClient.previewMode, window.location?.hostname)) {
+            authService.logout();
+            store.state.sessionUser = null;
+            store.state.isAdmin = false;
+            await store.loadPublicData();
+        }
+
+        const hashRoute = window.location.hash.replace('#', '').trim().toLowerCase();
+        const defaultRoute = getDefaultRoute();
+        let initialRoute = hashRoute || defaultRoute;
+        if (freshLogin) {
+            if (store.state.isAdmin) {
+                initialRoute = (!hashRoute || hashRoute === 'inicio' || hashRoute === 'agenda') ? 'dashboard' : hashRoute;
+            } else if (store.state.sessionUser) {
+                initialRoute = (!hashRoute || hashRoute === 'inicio') ? 'agenda' : hashRoute;
+            }
+        }
+        isHydratingSession = false;
+        navigateTo(initialRoute);
+    } finally {
+        isHydratingSession = false;
     }
-
-    if (usuario?.is_demo && !isLocalDemoEnabled(supabaseClient.previewMode, window.location?.hostname)) {
-        authService.logout();
-        store.state.sessionUser = null;
-        store.state.isAdmin = false;
-        await store.loadPublicData();
-    }
-
-    const hashRoute = window.location.hash.replace('#', '').trim().toLowerCase();
-    const defaultRoute = store.state.isAdmin ? 'dashboard' : 'agenda';
-    const initialRoute = freshLogin && store.state.isAdmin && (!hashRoute || hashRoute === 'agenda')
-        ? 'dashboard'
-        : (hashRoute || defaultRoute);
-    navigateTo(initialRoute);
 }
 
 async function boot() {
@@ -611,9 +729,8 @@ async function boot() {
     document.getElementById('btn-sidebar-collapse')?.addEventListener('click', () => {
         document.getElementById('app-shell')?.classList.toggle('sidebar-collapsed');
     });
-    document.getElementById('btn-mobile-menu')?.addEventListener('click', () => {
-        document.getElementById('app-sidebar')?.classList.toggle('mobile-open');
-    });
+    document.getElementById('btn-mobile-menu')?.addEventListener('click', toggleMobileSidebar);
+    document.getElementById('mobile-drawer-backdrop')?.addEventListener('click', closeMobileSidebar);
     document.getElementById('btn-bell')?.addEventListener('click', (e) => {
         e.stopPropagation();
         document.getElementById('bell-popover')?.classList.toggle('hidden');
@@ -638,7 +755,7 @@ async function boot() {
     });
 
     window.addEventListener('hashchange', () => {
-        const next = window.location.hash.replace('#', '').trim().toLowerCase();
+        const next = window.location.hash.replace('#', '').trim().toLowerCase() || getDefaultRoute();
         if (next && next !== currentRoute) {
             navigateTo(next);
         }
@@ -648,16 +765,36 @@ async function boot() {
         renderAppChrome();
     });
 
+    window.addEventListener('iad-v2-navigate', (e) => {
+        if (e?.detail?.route) {
+            navigateTo(e.detail.route, e.detail.params || {});
+        }
+    });
+
     supabaseClient.onPreviewModeChange(() => {
         store.state.previewMode = supabaseClient.previewMode;
-        renderAppChrome();
+        if (isHydratingSession) {
+            document.getElementById('preview-mode-banner')?.classList.toggle('hidden', !store.state.previewMode);
+        } else {
+            renderAppChrome();
+        }
     });
 
     store.subscribe(() => {
-        updateNotificationBell();
+        if (isHydratingSession) {
+            updateNotificationBell();
+        } else {
+            renderAppChrome();
+        }
     });
 
     const sessionUser = authService.obterSessao();
+    const initialHash = window.location.hash.replace('#', '').trim().toLowerCase();
+    if (!sessionUser && (!initialHash || initialHash === 'inicio')) {
+        currentRoute = 'inicio';
+        renderAppChrome();
+        renderCurrentView();
+    }
     await hydrateSessionAndRoute(sessionUser);
 }
 

@@ -1,6 +1,6 @@
 /**
  * Hubs Operacionais do Menu Lateral:
- * - Consultas (Salas & Chaves, Órgãos & Servidores IAD, E-mails em Lote, Catálogo Telefônico UFJF)
+ * - Consultas (Salas do IAD, Órgãos & Servidores IAD, E-mails em Lote, Catálogo Telefônico UFJF)
  * - Secretaria (Empréstimos & Termos, Reuniões, Bolsistas Autorizados, Interrupções Prediais, Configurações & Semestres)
  */
 
@@ -19,7 +19,7 @@ export function renderConsultasHub(container, options = {}) {
     if (options.tab) consultasTab = options.tab;
 
     const tabs = [
-        { id: 'salas-chaves', label: 'Salas & Chaves', icon: 'fa-door-open' },
+        { id: 'salas-chaves', label: 'Salas do IAD', icon: 'fa-door-open' },
         { id: 'orgaos-pessoas', label: 'Órgãos & Servidores IAD', icon: 'fa-sitemap' },
         { id: 'emails', label: 'E-mails em Lote', icon: 'fa-envelopes-bulk' },
         { id: 'catalogo', label: 'Catálogo Telefônico UFJF', icon: 'fa-address-book' }
@@ -39,13 +39,13 @@ export function renderConsultasHub(container, options = {}) {
     container.querySelectorAll('[data-con-tab]').forEach(btn => {
         btn.addEventListener('click', () => {
             consultasTab = btn.dataset.conTab;
-            renderConsultasHub(container);
+            renderConsultasHub(container, { ...options, tab: consultasTab });
         });
     });
 
     const body = container.querySelector('#consultas-hub-body');
     if (consultasTab === 'salas-chaves') renderRoomsAndKeys(body);
-    else if (consultasTab === 'orgaos-pessoas') renderOrgansAndPeople(body);
+    else if (consultasTab === 'orgaos-pessoas') renderOrgansAndPeople(body, options);
     else if (consultasTab === 'emails') renderBatchEmailsView(body);
     else renderPhoneCatalog(body);
 }
@@ -178,13 +178,13 @@ export function renderSecretariaHub(container, options = {}) {
     container.querySelectorAll('[data-sec-tab]').forEach(btn => {
         btn.addEventListener('click', () => {
             secretariaTab = btn.dataset.secTab;
-            renderSecretariaHub(container);
+            renderSecretariaHub(container, { ...options, tab: secretariaTab, preselectOrganId: null });
         });
     });
 
     const body = container.querySelector('#secretaria-hub-body');
     if (secretariaTab === 'emprestimos') renderLoans(body, options);
-    else if (secretariaTab === 'reunioes') renderMeetings(body);
+    else if (secretariaTab === 'reunioes') renderMeetings(body, options);
     else if (secretariaTab === 'bolsistas') renderScholars(body);
     else if (secretariaTab === 'interrupcoes') renderInterruptions(body);
     else renderSettings(body);
