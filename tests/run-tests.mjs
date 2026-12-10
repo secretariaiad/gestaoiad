@@ -9,9 +9,9 @@ import { IAD_ORGANS_SEED } from '../js/data/iad-organs-seed.js';
 import { PROINFRA_SECTORS } from '../js/data/proinfra-sectors-seed.js';
 import { PHONE_CATALOG_SEED } from '../js/data/phone-catalog-seed.js';
 import { PERIOD_TIMES, SHIFT_SHORTCUTS } from '../js/data/default-settings-seed.js';
-import { authService, createDemoUser, hashSenhaSHA256, isLocalDemoEnabled, isSecretariaAdmin } from '../js/services/auth-service.js';
+import { authService, createDemoUser, generateTemporaryPassword, hashSenhaSHA256, isLocalDemoEnabled, isSecretariaAdmin } from '../js/services/auth-service.js';
 import { supabaseClient } from '../js/services/supabase-client.js';
-import { store } from '../js/services/store.js';
+import { store, mapLegacyEmployeeToV2 } from '../js/services/store.js';
 import {
     UNIFIED_GOOGLE_CALENDAR,
     buildICSContent,
@@ -24,7 +24,7 @@ import {
 } from '../js/services/calendar-sync.js';
 import { answerLocally, askAssistant } from '../js/services/ai-engine.js';
 import { buildMeetingTexts, applyPreselectedOrgan, seedAttendanceFromOrgans } from '../js/modules/meetings.js';
-import { renderRoomsAndKeys, renderRoomsCatalog } from '../js/modules/academic-people.js';
+import { renderRoomsAndKeys, renderRoomsCatalog, renderOrganogramView, renderEmployeesView } from '../js/modules/academic-people.js';
 import {
     buildConvocationEmailLinks,
     buildOrganTree,
@@ -35,7 +35,7 @@ import {
     resolveOrganRecipients
 } from '../js/utils/organs-tree.js';
 import { parseCSVGrade } from '../js/modules/agenda.js';
-import { parseSigaRequisitionText } from '../js/modules/operations.js';
+import { parseSigaRequisitionText, openLoanModal } from '../js/modules/operations.js';
 import { getAllowedRoutesSet, getDefaultRoute, getMobileBottomNavItems, getVisibleNavGroups } from '../js/app.js';
 import { computeLandingLiveSummary, getCurrentShiftInfo, renderLanding } from '../js/modules/landing.js';
 import { canDeleteModUser, isSelfUser } from '../js/modules/moderation.js';
@@ -109,8 +109,17 @@ await test('3. Integridade das seeds (101 salas, órgãos IAD, 30 setores PROINF
     assert.ok(PHONE_CATALOG_SEED.length > 80);
 
     const organIds = new Set(IAD_ORGANS_SEED.map(o => o.id));
+    const conselho = IAD_ORGANS_SEED.find(o => o.id === 'conselho-unidade');
+    assert.ok(conselho, 'conselho-unidade deve existir na seed');
+    assert.equal(conselho.parent_id, null);
+    assert.match(conselho.sei_url, /id_procedimento=3126436/);
+    const direcao = IAD_ORGANS_SEED.find(o => o.id === 'direcao-iad');
+    assert.equal(direcao.name, 'Direção do Instituto de Artes e Design');
+    assert.equal(direcao.short_name, 'Direção IAD');
+    assert.equal(direcao.parent_id, 'conselho-unidade');
+
     for (const reqId of [
-        'direcao-iad', 'conselho-unidade', 'sec-graduacao', 'sec-pos',
+        'conselho-unidade', 'direcao-iad', 'sec-graduacao', 'sec-pos',
         'dept-musica', 'col-musica-lic', 'nde-musica-lic', 'col-musica-bach', 'nde-musica-bach',
         'dept-artes-design', 'col-moda', 'nde-moda', 'col-cinema', 'nde-cinema', 'col-design', 'nde-design',
         'dept-artes-visuais', 'col-av-lic', 'nde-av-lic', 'col-av-bach', 'nde-av-bach'
@@ -644,7 +653,7 @@ await test('24. Menu Lateral Admin vs. Usuário Simples/Visitante (sem Dados e C
     assert.equal(adminItems.some(l => /dados/i.test(l)), false);
 
     const adminRoutes = getAllowedRoutesSet(true);
-    for (const directRoute of ['emprestimos', 'reunioes', 'bolsistas', 'interrupcoes', 'configuracoes', 'salas-chaves', 'orgaos-pessoas', 'catalogo']) {
+    for (const directRoute of ['emprestimos', 'reunioes', 'bolsistas', 'interrupcoes', 'configuracoes', 'salas-chaves', 'orgaos-pessoas', 'servidores', 'catalogo']) {
         assert.ok(adminRoutes.has(directRoute), `Rota direta ausente para admin: ${directRoute}`);
     }
 
@@ -751,10 +760,13 @@ await test('26. Salas e Espaços do IAD: remoção de Controle Rápido de Chaves
 await test('27. Organograma hierárquico: árvore, ciclos, órfãos, descendentes, portaria e última edição', () => {
     const tree = buildOrganTree(IAD_ORGANS_SEED);
     assert.equal(tree.length, 1);
-    assert.equal(tree[0].id, 'direcao-iad');
-    assert.equal(tree[0].children.length, 6);
+    assert.equal(tree[0].id, 'conselho-unidade');
+    assert.equal(tree[0].children.length, 1);
+    const direcao = tree[0].children[0];
+    assert.equal(direcao.id, 'direcao-iad');
+    assert.equal(direcao.children.length, 5);
 
-    const dav = tree[0].children.find(c => c.id === 'dept-artes-visuais');
+    const dav = direcao.children.find(c => c.id === 'dept-artes-visuais');
     assert.ok(dav);
     const colAvLic = dav.children.find(c => c.id === 'col-av-lic');
     assert.ok(colAvLic);
@@ -1027,6 +1039,245 @@ await test('32. Experiência Mobile: #mobile-bottom-nav, #mobile-drawer-backdrop
 
     const userBottom = getMobileBottomNavItems(false, { id: 'u1' }, 0);
     assert.deepEqual(userBottom.map(i => i.id), ['inicio', 'agenda', 'minhas-solicitacoes', 'logout']);
+});
+
+await test('33. mapLegacyEmployeeToV2, fetchLegacyEmployees read-only e importLegacyEmployeesToV2 sem duplicação', async () => {
+    const doc = mapLegacyEmployeeToV2({
+        id: 42,
+        name: 'Prof. Carlos Silva',
+        role: 'TEACHER',
+        dept: 'Departamento de Música',
+        email: '  Carlos.Silva@UFJF.BR ',
+        phone: '2102-3355',
+        siape: '1234567',
+        cpf: '111.222.333-44',
+        rg: 'MG-999999'
+    });
+    assert.equal(doc.id, 'leg-42');
+    assert.equal(doc.role, 'DOCENTE');
+    assert.equal(doc.department, 'Departamento de Música');
+    assert.equal(doc.email, 'carlos.silva@ufjf.br');
+    assert.equal(doc.registration, '1234567');
+    assert.equal(doc.active, true);
+    assert.equal('cpf' in doc, false);
+    assert.equal('rg' in doc, false);
+
+    assert.equal(mapLegacyEmployeeToV2({ id: 1, name: 'Ana', role: 'PROFESSOR' }).role, 'DOCENTE');
+    assert.equal(mapLegacyEmployeeToV2({ id: 2, name: 'Bia', role: 'TÉCNICO' }).role, 'TAE');
+    assert.equal(mapLegacyEmployeeToV2({ id: 3, name: 'Gui', role: 'tae' }).role, 'TAE');
+    assert.equal(mapLegacyEmployeeToV2({ id: 4, name: 'Léo', role: 'Terceirizado', active: false }).role, 'TERCEIRIZADO');
+    assert.equal(mapLegacyEmployeeToV2({ id: 4, name: 'Léo', role: 'Terceirizado', active: false }).active, false);
+    assert.equal(mapLegacyEmployeeToV2({ id: 5, name: 'Caio', dept: 'DEPARTAMENTO DE MUSICA' }).department, 'Departamento de Música');
+
+    const origFetch = globalThis.fetch;
+    const origPreview = supabaseClient.previewMode;
+    const origEmployees = store.state.employees;
+    const origFromLegacy = store.state.employeesFromLegacy;
+    const origDemo = store.state.sessionUser;
+    supabaseClient.setPreviewMode(false);
+    store.state.sessionUser = { id: 'adm', email: 'secretaria@ufjf.br', is_admin: true };
+
+    let v2FailOnce = false;
+    const calls = [];
+    globalThis.fetch = async (url, opts) => {
+        calls.push({ url, method: opts.method, body: opts.body ? JSON.parse(opts.body) : null });
+        if (url.includes('/employees?')) {
+            if (calls.filter(c => c.url.includes('/employees?')).length === 1) {
+                return new Response(JSON.stringify({ message: 'permission denied' }), { status: 403 });
+            }
+            return new Response(JSON.stringify([
+                { id: 10, name: 'Maria Docente', role: 'TEACHER', email: 'maria@ufjf.br', cpf: '999.888.777-66' },
+                { id: 11, name: 'João TAE', role: 'Técnico', email: 'joao@ufjf.br', dept: 'Secretaria da Graduação' },
+                { id: 12, name: 'Pedro Editado', role: 'DOCENTE', email: 'pedro@ufjf.br' },
+                { id: 13, name: 'Inativo V2', role: 'TAE', email: 'inativo.v2@ufjf.br' }
+            ]), { status: 200 });
+        }
+        if (url.includes('/v2_employees?') && opts.method === 'GET') {
+            if (v2FailOnce) {
+                v2FailOnce = false;
+                return new Response(JSON.stringify({ message: 'internal error' }), { status: 500 });
+            }
+            return new Response(JSON.stringify([
+                { id: 'emp-1', name: 'Maria Docente', role: 'DOCENTE', email: 'MARIA@ufjf.br', active: true },
+                { id: 'leg-12', name: 'Pedro Novo Nome', role: 'DOCENTE', email: 'pedro.novo@ufjf.br', active: true },
+                { id: 'leg-13', name: 'Inativo V2', role: 'TAE', email: 'inativo.v2@ufjf.br', active: false }
+            ]), { status: 200 });
+        }
+        return new Response(JSON.stringify(opts.body ? JSON.parse(opts.body) : []), { status: 200 });
+    };
+
+    try {
+        // Erro em employees não ativa Preview Mode
+        const errList = await store.fetchLegacyEmployees();
+        assert.deepEqual(errList, []);
+        assert.equal(supabaseClient.previewMode, false);
+
+        // Leitura bem-sucedida sem CPF
+        const legList = await store.fetchLegacyEmployees();
+        assert.equal(legList.length, 4);
+        assert.equal(legList.every(e => !('cpf' in e)), true);
+
+        // Erro 500 ao ler v2_employees aborta importação sem sobrescrever
+        v2FailOnce = true;
+        const errImp = await store.importLegacyEmployeesToV2();
+        assert.equal(errImp.success, false);
+        assert.equal(calls.filter(c => c.method === 'POST').length, 0);
+
+        // Importação mescla sem duplicar Maria (mesmo e-mail), Pedro (mesmo id leg-12) ou Inativo (leg-13), e insere apenas João
+        const imp = await store.importLegacyEmployeesToV2();
+        assert.equal(imp.success, true);
+        assert.equal(imp.imported, 1);
+        const postCalls = calls.filter(c => c.method === 'POST');
+        assert.equal(postCalls.length, 1);
+        assert.match(postCalls[0].url, /\/v2_employees\?on_conflict=id$/);
+        assert.equal(postCalls[0].body.length, 1);
+        assert.equal(postCalls[0].body[0].name, 'João TAE');
+        assert.equal(store.state.employees.some(e => e.id === 'leg-13'), false);
+        assert.equal(store.state.employeesFromLegacy, false);
+    } finally {
+        globalThis.fetch = origFetch;
+        supabaseClient.setPreviewMode(origPreview);
+        store.state.employees = origEmployees;
+        store.state.employeesFromLegacy = origFromLegacy;
+        store.state.sessionUser = origDemo;
+    }
+});
+
+await test('34. Organograma compacto sem scroll horizontal e Conselho superior à Direção', () => {
+    const css = fs.readFileSync(path.join(ROOT, 'css', 'style.css'), 'utf8');
+    const sql = fs.readFileSync(path.join(ROOT, 'sql', '01_v2_schema.sql'), 'utf8');
+    const seedSrc = fs.readFileSync(path.join(ROOT, 'js', 'data', 'iad-organs-seed.js'), 'utf8');
+
+    const canvasMatch = css.match(/\.organogram-canvas\s*\{[^}]*\}/);
+    assert.ok(canvasMatch, '.organogram-canvas ausente');
+    assert.equal(/overflow-x\s*:\s*auto/.test(canvasMatch[0]), false, '.organogram-canvas não deve usar overflow-x: auto');
+    assert.equal(css.includes('min-width: 278px'), false, 'min-width: 278px antigo ainda presente no CSS');
+    assert.equal(/\.org-root-section\s*\{[^}]*min-width:\s*max-content/.test(css), false, 'min-width: max-content ainda presente em .org-root-section');
+
+    assert.match(css, /\.org-root-node-wrap\s*\{[^}]*max-width:\s*520px/);
+    assert.match(css, /\.org-support-grid\s*\{[^}]*repeat\(auto-fit,\s*minmax\(260px,\s*1fr\)\)/);
+    assert.match(css, /\.org-dept-grid\s*\{[^}]*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
+    assert.match(css, /@media\s*\(max-width:\s*1120px\)[\s\S]*\.org-dept-grid[\s\S]*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+    assert.match(css, /@media\s*\(max-width:\s*768px\)[\s\S]*\.org-dept-grid[\s\S]*grid-template-columns:\s*1fr/);
+    assert.match(css, /\.org-node-card\s*\{[^}]*padding:\s*10px 12px/);
+    assert.match(css, /\.org-node-card\s*\{[^}]*min-width:\s*0/);
+    assert.match(css, /overflow-wrap:\s*anywhere/);
+
+    assert.ok(seedSrc.includes("'conselho-unidade'"));
+    assert.ok(sql.includes("'conselho-unidade'"));
+    const councilSeed = IAD_ORGANS_SEED.find(o => o.id === 'conselho-unidade');
+    const direcaoSeed = IAD_ORGANS_SEED.find(o => o.id === 'direcao-iad');
+    assert.equal(councilSeed.parent_id, null);
+    assert.equal(direcaoSeed.parent_id, 'conselho-unidade');
+
+    // Hidratação preserva conselho-unidade desativado caso o admin o desative manualmente
+    const origOrgans = store.state.organs;
+    try {
+        const remoteWithDeactivatedCouncil = [
+            ...IAD_ORGANS_SEED.filter(o => o.id !== 'conselho-unidade'),
+            { id: 'conselho-unidade', name: 'Conselho de Unidade do IAD', organ_type: 'Conselho', parent_id: null, department: 'Direção do IAD', active: false }
+        ];
+        store._hydrateCollection('organs', { data: remoteWithDeactivatedCouncil, error: null }, IAD_ORGANS_SEED, 'id');
+        const activeIds = flattenOrganTree(buildOrganTree(store.state.organs)).map(n => n.organ.id);
+        assert.equal(activeIds.includes('conselho-unidade'), false);
+    } finally {
+        store.state.organs = origOrgans;
+    }
+});
+
+await test('35. Painel de Gestão: substituição do atalho de Termo por + Novo Empréstimo', () => {
+    assert.equal(typeof openLoanModal, 'function');
+    const dashSrc = fs.readFileSync(path.join(ROOT, 'js', 'modules', 'dashboard.js'), 'utf8');
+    const opsSrc = fs.readFileSync(path.join(ROOT, 'js', 'modules', 'operations.js'), 'utf8');
+
+    assert.equal(dashSrc.includes('dash-loan-term'), false);
+    assert.equal(dashSrc.includes('data-dash-term'), false);
+    assert.equal(dashSrc.includes('openLoanTermModal'), false);
+    assert.match(dashSrc, /id="dash-new-loan"/);
+    assert.match(dashSrc, /openLoanModal\s*\(/);
+    assert.match(opsSrc, /export function openLoanModal/);
+    assert.match(opsSrc, /export function openLoanTermModal/);
+});
+
+await test('36. Consultas: separação entre Organograma IAD e Servidores + rotas diretas', () => {
+    assert.equal(typeof renderOrganogramView, 'function');
+    assert.equal(typeof renderEmployeesView, 'function');
+
+    const hubsSrc = fs.readFileSync(path.join(ROOT, 'js', 'modules', 'hubs.js'), 'utf8');
+    const appSrc = fs.readFileSync(path.join(ROOT, 'js', 'app.js'), 'utf8');
+    const acadSrc = fs.readFileSync(path.join(ROOT, 'js', 'modules', 'academic-people.js'), 'utf8');
+
+    assert.match(hubsSrc, /id:\s*'orgaos-pessoas',\s*label:\s*'Organograma IAD'/);
+    assert.match(hubsSrc, /id:\s*'servidores',\s*label:\s*'Servidores'/);
+    assert.match(hubsSrc, /renderOrganogramView/);
+    assert.match(hubsSrc, /renderEmployeesView/);
+
+    assert.match(appSrc, /servidores:\s*'consultas'/);
+    assert.match(appSrc, /case\s*'servidores':/);
+
+    assert.match(acadSrc, /btn-sync-legacy-emp/);
+    assert.match(acadSrc, /employeesFromLegacy/);
+    assert.match(acadSrc, /id="em-reg"/);
+});
+
+await test('37. Moderação: RPC POST-only v2_resetar_senha_usuario, generateTemporaryPassword e UI de reset sem vazar senha no log', async () => {
+    const rlsSql = fs.readFileSync(path.join(ROOT, 'sql', '02_v2_auth_and_rls.sql'), 'utf8');
+    assert.match(rlsSql, /CREATE OR REPLACE FUNCTION public\.v2_resetar_senha_usuario\s*\(user_id UUID,\s*nova_senha_hash TEXT\)/);
+    assert.match(rlsSql, /SET search_path = public/);
+    assert.match(rlsSql, /GRANT EXECUTE ON FUNCTION public\.v2_resetar_senha_usuario\(UUID,\s*TEXT\) TO anon, authenticated;/);
+
+    const modSrc = fs.readFileSync(path.join(ROOT, 'js', 'modules', 'moderation.js'), 'utf8');
+    const appSrc = fs.readFileSync(path.join(ROOT, 'js', 'app.js'), 'utf8');
+    assert.match(modSrc, /data-reset-pwd="/);
+    assert.match(modSrc, /openResetPasswordModal/);
+    assert.match(modSrc, /MOD_RESET_PASSWORD/);
+    assert.match(appSrc, /id="btn-change-own-pwd"/);
+    assert.match(appSrc, /alterarPropriaSenha/);
+
+    const tmp1 = generateTemporaryPassword();
+    const tmp2 = generateTemporaryPassword();
+    assert.ok(tmp1.length >= 8 && /^IAD-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(tmp1), `Formato inesperado: ${tmp1}`);
+    assert.notEqual(tmp1, tmp2);
+
+    const badRes = await authService.resetarSenhaUsuario('u-1', '123');
+    assert.equal(badRes.success, false);
+
+    const origFetch = globalThis.fetch;
+    const origPreview = supabaseClient.previewMode;
+    supabaseClient.setPreviewMode(false);
+
+    const calls = [];
+    let simulateMissing = false;
+    globalThis.fetch = async (url, opts) => {
+        calls.push({ url, method: opts.method, body: opts.body ? JSON.parse(opts.body) : null });
+        if (simulateMissing) {
+            return new Response(JSON.stringify({ code: 'PGRST202', message: 'Could not find the function public.v2_resetar_senha_usuario' }), { status: 404 });
+        }
+        return new Response(null, { status: 204 });
+    };
+
+    try {
+        const expectedHash = await hashSenhaSHA256('IAD-TEST-99');
+        const okRes = await authService.resetarSenhaUsuario('uuid-user-9', 'IAD-TEST-99');
+        assert.equal(okRes.success, true);
+        assert.equal(calls.length, 1);
+        assert.equal(calls[0].method, 'POST');
+        assert.match(calls[0].url, /\/rest\/v1\/rpc\/v2_resetar_senha_usuario$/);
+        assert.deepEqual(calls[0].body, {
+            user_id: 'uuid-user-9',
+            nova_senha_hash: expectedHash
+        });
+        assert.equal(supabaseClient.previewMode, false);
+
+        simulateMissing = true;
+        const missRes = await authService.resetarSenhaUsuario('uuid-user-9', 'IAD-TEST-99');
+        assert.equal(missRes.success, false);
+        assert.equal(missRes.missingRpc, true);
+        assert.equal(supabaseClient.previewMode, false);
+    } finally {
+        globalThis.fetch = origFetch;
+        supabaseClient.setPreviewMode(origPreview);
+    }
 });
 
 console.log(`\nConcluído: ${passed} suíte(s) executada(s) com 100% de sucesso!`);

@@ -86,6 +86,27 @@ export async function hashSenhaSHA256(senha) {
     return 'fallback_' + Math.abs(hash);
 }
 
+/**
+ * Gera senha temporária legível (ex: IAD-4K7M9P) evitando caracteres ambíguos (0/O, 1/I/L).
+ */
+export function generateTemporaryPassword(length = 8) {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const count = Math.max(6, Number(length) || 8);
+    let body = '';
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+        const bytes = new Uint8Array(count);
+        crypto.getRandomValues(bytes);
+        for (let i = 0; i < count; i++) {
+            body += alphabet[bytes[i] % alphabet.length];
+        }
+    } else {
+        for (let i = 0; i < count; i++) {
+            body += alphabet[Math.floor(Math.random() * alphabet.length)];
+        }
+    }
+    return `IAD-${body.slice(0, 4)}-${body.slice(4)}`;
+}
+
 export const authService = {
     SESSION_KEY,
 
@@ -277,5 +298,55 @@ export const authService = {
                 ? { ...res.error, message: 'Função RPC v2_excluir_usuario_secretaria ainda não aplicada no Supabase. Execute sql/02_v2_auth_and_rls.sql.' }
                 : res.error
         };
+    },
+
+    async resetarSenhaUsuario(userId, novaSenha) {
+        if (!userId) {
+            return { success: false, error: { message: 'ID de usuário inválido.' } };
+        }
+        const trimmed = String(novaSenha || '').trim();
+        if (trimmed.length < 6) {
+            return { success: false, error: { message: 'A nova senha deve ter no mínimo 6 caracteres.' } };
+        }
+        const novaSenhaHash = await hashSenhaSHA256(trimmed);
+        const res = await supabaseClient.rpc('v2_resetar_senha_usuario', {
+            user_id: userId,
+            nova_senha_hash: novaSenhaHash
+        });
+        if (!res.error) return { success: true };
+
+        const msg = res.error?.message || '';
+        const isMissingRpc = res.error?.status === 404 || res.error?.missingTable || /v2_resetar_senha_usuario|PGRST202|42883/i.test(msg);
+        return {
+            success: false,
+            missingRpc: isMissingRpc,
+            error: isMissingRpc
+                ? { ...res.error, message: 'Função RPC v2_resetar_senha_usuario ainda não aplicada no Supabase. Execute sql/02_v2_auth_and_rls.sql.' }
+                : res.error
+        };
+    },
+
+    async alterarPropriaSenha(usuarioAtual, senhaAtual, novaSenha) {
+        if (!usuarioAtual?.id) {
+            return { success: false, error: { message: 'Sessão inválida para alteração de senha.' } };
+        }
+        const curTrimmed = String(senhaAtual || '').trim();
+        const nextTrimmed = String(novaSenha || '').trim();
+        if (!curTrimmed || nextTrimmed.length < 6) {
+            return { success: false, error: { message: 'Informe a senha atual e uma nova senha com no mínimo 6 caracteres.' } };
+        }
+        const { data, error } = await supabaseClient.select(
+            'secretaria_usuarios',
+            `select=id,senha_hash&id=eq.${encodeURIComponent(usuarioAtual.id)}&limit=1`
+        );
+        if (error) {
+            return { success: false, error: { message: 'Erro ao validar a senha atual no servidor.' } };
+        }
+        const row = Array.isArray(data) && data[0] ? data[0] : null;
+        const curHash = await hashSenhaSHA256(curTrimmed);
+        if (!row || row.senha_hash !== curHash) {
+            return { success: false, error: { message: 'A senha atual informada está incorreta.' } };
+        }
+        return this.resetarSenhaUsuario(usuarioAtual.id, nextTrimmed);
     }
 };

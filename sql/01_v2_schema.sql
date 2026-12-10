@@ -51,32 +51,32 @@ CREATE TABLE IF NOT EXISTS public.v2_organs (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
 );
 
-INSERT INTO public.v2_organs (id, name, short_name, organ_type, parent_id, department, course, head_role, sort_order)
+INSERT INTO public.v2_organs (id, name, short_name, organ_type, parent_id, department, course, head_role, email, sei_url, sort_order)
 VALUES
-    ('direcao-iad', 'Direção do Instituto de Artes e Design', 'Direção IAD', 'Direção', NULL, 'Direção do IAD', NULL, 'Diretor(a)', 10),
-    ('conselho-unidade', 'Conselho de Unidade do IAD', 'Conselho de Unidade', 'Conselho', 'direcao-iad', 'Direção do IAD', NULL, 'Presidente do Conselho / Diretor(a)', 20),
-    ('sec-graduacao', 'Secretaria da Graduação do IAD', 'Sec. Graduação', 'Secretaria', 'direcao-iad', 'Secretaria da Graduação', NULL, 'Secretário(a)', 30),
-    ('sec-pos', 'Secretaria da Pós-Graduação do IAD (PPG)', 'Sec. Pós-Graduação', 'Secretaria', 'direcao-iad', 'Secretaria da Pós-Graduação', NULL, 'Secretário(a) de Pós-Graduação', 40),
+    ('conselho-unidade', 'Conselho de Unidade do IAD', 'Conselho de Unidade', 'Conselho', NULL, 'Direção do IAD', NULL, 'Presidente do Conselho / Diretor(a)', 'secretaria.iad@ufjf.br', 'https://sei.ufjf.br/sei/controlador.php?acao=procedimento_trabalhar&id_procedimento=3126436', 10),
+    ('direcao-iad', 'Direção do Instituto de Artes e Design', 'Direção IAD', 'Direção', 'conselho-unidade', 'Direção do IAD', NULL, 'Diretor(a)', 'direcao.iad@ufjf.br', '', 20),
+    ('sec-graduacao', 'Secretaria da Graduação do IAD', 'Sec. Graduação', 'Secretaria', 'direcao-iad', 'Secretaria da Graduação', NULL, 'Secretário(a)', 'secretaria.iad@ufjf.br', '', 30),
+    ('sec-pos', 'Secretaria da Pós-Graduação do IAD (PPG)', 'Sec. Pós-Graduação', 'Secretaria', 'direcao-iad', 'Secretaria da Pós-Graduação', NULL, 'Secretário(a) de Pós-Graduação', 'ppg.artes@ufjf.br', '', 40),
 
-    ('dept-musica', 'Departamento de Música (DMU)', 'DMU', 'Departamento', 'direcao-iad', 'Departamento de Música', NULL, 'Chefe de Departamento', 50),
-    ('col-musica-lic', 'Colegiado da Licenciatura em Música', 'Col. Lic. Música', 'Colegiado', 'dept-musica', 'Departamento de Música', 'Licenciatura em Música', 'Coordenador(a) de Curso', 51),
-    ('nde-musica-lic', 'NDE da Licenciatura em Música', 'NDE Lic. Música', 'NDE', 'col-musica-lic', 'Departamento de Música', 'Licenciatura em Música', 'Presidente do NDE / Coordenador(a)', 52),
-    ('col-musica-bach', 'Colegiado do Bacharelado em Música', 'Col. Bach. Música', 'Colegiado', 'dept-musica', 'Departamento de Música', 'Bacharelado em Música', 'Coordenador(a) de Curso', 53),
-    ('nde-musica-bach', 'NDE do Bacharelado em Música', 'NDE Bach. Música', 'NDE', 'col-musica-bach', 'Departamento de Música', 'Bacharelado em Música', 'Presidente do NDE / Coordenador(a)', 54),
+    ('dept-musica', 'Departamento de Música (DMU)', 'DMU', 'Departamento', 'direcao-iad', 'Departamento de Música', NULL, 'Chefe de Departamento', 'depto.musica@ufjf.br', '', 50),
+    ('col-musica-lic', 'Colegiado da Licenciatura em Música', 'Col. Lic. Música', 'Colegiado', 'dept-musica', 'Departamento de Música', 'Licenciatura em Música', 'Coordenador(a) de Curso', 'coord.licmusica@ufjf.br', 'https://sei.ufjf.br/sei/controlador.php?acao=procedimento_trabalhar&id_procedimento=3141351', 51),
+    ('nde-musica-lic', 'NDE da Licenciatura em Música', 'NDE Lic. Música', 'NDE', 'col-musica-lic', 'Departamento de Música', 'Licenciatura em Música', 'Presidente do NDE / Coordenador(a)', 'coord.licmusica@ufjf.br', '', 52),
+    ('col-musica-bach', 'Colegiado do Bacharelado em Música', 'Col. Bach. Música', 'Colegiado', 'dept-musica', 'Departamento de Música', 'Bacharelado em Música', 'Coordenador(a) de Curso', 'coord.bachmusica@ufjf.br', '', 53),
+    ('nde-musica-bach', 'NDE do Bacharelado em Música', 'NDE Bach. Música', 'NDE', 'col-musica-bach', 'Departamento de Música', 'Bacharelado em Música', 'Presidente do NDE / Coordenador(a)', 'coord.bachmusica@ufjf.br', '', 54),
 
-    ('dept-artes-design', 'Departamento de Artes e Design (DAD)', 'DAD', 'Departamento', 'direcao-iad', 'Departamento de Artes e Design', NULL, 'Chefe de Departamento', 60),
-    ('col-moda', 'Colegiado da Graduação em Moda', 'Col. Moda', 'Colegiado', 'dept-artes-design', 'Departamento de Artes e Design', 'Graduação em Moda', 'Coordenador(a) de Curso', 61),
-    ('nde-moda', 'NDE da Graduação em Moda', 'NDE Moda', 'NDE', 'col-moda', 'Departamento de Artes e Design', 'Graduação em Moda', 'Presidente do NDE / Coordenador(a)', 62),
-    ('col-cinema', 'Colegiado de Cinema e Audiovisual', 'Col. Cinema', 'Colegiado', 'dept-artes-design', 'Departamento de Artes e Design', 'Cinema e Audiovisual', 'Coordenador(a) de Curso', 63),
-    ('nde-cinema', 'NDE de Cinema e Audiovisual', 'NDE Cinema', 'NDE', 'col-cinema', 'Departamento de Artes e Design', 'Cinema e Audiovisual', 'Presidente do NDE / Coordenador(a)', 64),
-    ('col-design', 'Colegiado da Graduação em Design', 'Col. Design', 'Colegiado', 'dept-artes-design', 'Departamento de Artes e Design', 'Graduação em Design', 'Coordenador(a) de Curso', 65),
-    ('nde-design', 'NDE da Graduação em Design', 'NDE Design', 'NDE', 'col-design', 'Departamento de Artes e Design', 'Graduação em Design', 'Presidente do NDE / Coordenador(a)', 66),
+    ('dept-artes-design', 'Departamento de Artes e Design (DAD)', 'DAD', 'Departamento', 'direcao-iad', 'Departamento de Artes e Design', NULL, 'Chefe de Departamento', 'depto.artesdesign@ufjf.br', '', 60),
+    ('col-moda', 'Colegiado da Graduação em Moda', 'Col. Moda', 'Colegiado', 'dept-artes-design', 'Departamento de Artes e Design', 'Graduação em Moda', 'Coordenador(a) de Curso', 'coord.moda@ufjf.br', '', 61),
+    ('nde-moda', 'NDE da Graduação em Moda', 'NDE Moda', 'NDE', 'col-moda', 'Departamento de Artes e Design', 'Graduação em Moda', 'Presidente do NDE / Coordenador(a)', 'coord.moda@ufjf.br', '', 62),
+    ('col-cinema', 'Colegiado de Cinema e Audiovisual', 'Col. Cinema', 'Colegiado', 'dept-artes-design', 'Departamento de Artes e Design', 'Cinema e Audiovisual', 'Coordenador(a) de Curso', 'coord.cinema@ufjf.br', '', 63),
+    ('nde-cinema', 'NDE de Cinema e Audiovisual', 'NDE Cinema', 'NDE', 'col-cinema', 'Departamento de Artes e Design', 'Cinema e Audiovisual', 'Presidente do NDE / Coordenador(a)', 'coord.cinema@ufjf.br', '', 64),
+    ('col-design', 'Colegiado da Graduação em Design', 'Col. Design', 'Colegiado', 'dept-artes-design', 'Departamento de Artes e Design', 'Graduação em Design', 'Coordenador(a) de Curso', 'coord.design@ufjf.br', '', 65),
+    ('nde-design', 'NDE da Graduação em Design', 'NDE Design', 'NDE', 'col-design', 'Departamento de Artes e Design', 'Graduação em Design', 'Presidente do NDE / Coordenador(a)', 'coord.design@ufjf.br', '', 66),
 
-    ('dept-artes-visuais', 'Departamento de Artes Visuais (DAV)', 'DAV', 'Departamento', 'direcao-iad', 'Departamento de Artes Visuais', NULL, 'Chefe de Departamento', 70),
-    ('col-av-lic', 'Colegiado da Licenciatura em Artes Visuais', 'Col. Lic. Artes Visuais', 'Colegiado', 'dept-artes-visuais', 'Departamento de Artes Visuais', 'Licenciatura em Artes Visuais', 'Coordenador(a) de Curso', 71),
-    ('nde-av-lic', 'NDE da Licenciatura em Artes Visuais', 'NDE Lic. Artes Visuais', 'NDE', 'col-av-lic', 'Departamento de Artes Visuais', 'Licenciatura em Artes Visuais', 'Presidente do NDE / Coordenador(a)', 72),
-    ('col-av-bach', 'Colegiado do Bacharelado em Artes Visuais', 'Col. Bach. Artes Visuais', 'Colegiado', 'dept-artes-visuais', 'Departamento de Artes Visuais', 'Bacharelado em Artes Visuais', 'Coordenador(a) de Curso', 73),
-    ('nde-av-bach', 'NDE do Bacharelado em Artes Visuais', 'NDE Bach. Artes Visuais', 'NDE', 'col-av-bach', 'Departamento de Artes Visuais', 'Bacharelado em Artes Visuais', 'Presidente do NDE / Coordenador(a)', 74)
+    ('dept-artes-visuais', 'Departamento de Artes Visuais (DAV)', 'DAV', 'Departamento', 'direcao-iad', 'Departamento de Artes Visuais', NULL, 'Chefe de Departamento', 'depto.artesvisuais@ufjf.br', '', 70),
+    ('col-av-lic', 'Colegiado da Licenciatura em Artes Visuais', 'Col. Lic. Artes Visuais', 'Colegiado', 'dept-artes-visuais', 'Departamento de Artes Visuais', 'Licenciatura em Artes Visuais', 'Coordenador(a) de Curso', 'coord.licartesvisuais@ufjf.br', '', 71),
+    ('nde-av-lic', 'NDE da Licenciatura em Artes Visuais', 'NDE Lic. Artes Visuais', 'NDE', 'col-av-lic', 'Departamento de Artes Visuais', 'Licenciatura em Artes Visuais', 'Presidente do NDE / Coordenador(a)', 'coord.licartesvisuais@ufjf.br', '', 72),
+    ('col-av-bach', 'Colegiado do Bacharelado em Artes Visuais', 'Col. Bach. Artes Visuais', 'Colegiado', 'dept-artes-visuais', 'Departamento de Artes Visuais', 'Bacharelado em Artes Visuais', 'Coordenador(a) de Curso', 'coord.bachartesvisuais@ufjf.br', '', 73),
+    ('nde-av-bach', 'NDE do Bacharelado em Artes Visuais', 'NDE Bach. Artes Visuais', 'NDE', 'col-av-bach', 'Departamento de Artes Visuais', 'Bacharelado em Artes Visuais', 'Presidente do NDE / Coordenador(a)', 'coord.bachartesvisuais@ufjf.br', '', 74)
 ON CONFLICT (id) DO NOTHING;
 
 -- 3. Salas e espacos (101+ espacos do IAD)

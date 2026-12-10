@@ -77,6 +77,17 @@ AS $$
   WHERE id = user_id;
 $$;
 
+CREATE OR REPLACE FUNCTION public.v2_resetar_senha_usuario(user_id UUID, nova_senha_hash TEXT)
+RETURNS void
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  UPDATE public.secretaria_usuarios
+  SET senha_hash = nova_senha_hash, updated_at = now()
+  WHERE id = user_id;
+$$;
+
 -- 3. RPC POST-only para Google Calendar Pull-Verify (atualiza google_event_id)
 CREATE OR REPLACE FUNCTION public.v2_mark_booking_synced(
     p_booking_id TEXT,
@@ -107,5 +118,6 @@ GRANT EXECUTE ON FUNCTION public.aprovar_usuario_secretaria(UUID) TO anon, authe
 GRANT EXECUTE ON FUNCTION public.rejeitar_usuario_secretaria(UUID) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.v2_alternar_admin_usuario(UUID, BOOLEAN) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.v2_excluir_usuario_secretaria(UUID) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.v2_resetar_senha_usuario(UUID, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.v2_mark_booking_synced(TEXT, TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.v2_set_active_semester(TEXT) TO anon, authenticated;

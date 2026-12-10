@@ -167,7 +167,7 @@ export function renderLoans(container, options = {}) {
     }));
 }
 
-function openLoanModal(existing, onSaved) {
+export function openLoanModal(existing = null, onSaved = () => {}) {
     const modalRoot = document.getElementById('modal-root');
     const secName = store.state.sessionUser?.nome || 'Secretaria';
 

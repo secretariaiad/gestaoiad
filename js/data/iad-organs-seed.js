@@ -4,30 +4,30 @@
 
 export const IAD_ORGANS_SEED = [
     {
-        id: 'direcao-iad',
-        name: 'Direção do Instituto de Artes e Design',
-        short_name: 'Direção IAD',
-        organ_type: 'Direção',
-        parent_id: null,
-        department: 'Direção do IAD',
-        course: null,
-        head_role: 'Diretor(a)',
-        email: 'direcao.iad@ufjf.br',
-        sei_url: '',
-        sort_order: 10,
-        active: true
-    },
-    {
         id: 'conselho-unidade',
         name: 'Conselho de Unidade do IAD',
         short_name: 'Conselho de Unidade',
         organ_type: 'Conselho',
-        parent_id: 'direcao-iad',
+        parent_id: null,
         department: 'Direção do IAD',
         course: null,
         head_role: 'Presidente do Conselho / Diretor(a)',
         email: 'secretaria.iad@ufjf.br',
         sei_url: 'https://sei.ufjf.br/sei/controlador.php?acao=procedimento_trabalhar&id_procedimento=3126436',
+        sort_order: 10,
+        active: true
+    },
+    {
+        id: 'direcao-iad',
+        name: 'Direção do Instituto de Artes e Design',
+        short_name: 'Direção IAD',
+        organ_type: 'Direção',
+        parent_id: 'conselho-unidade',
+        department: 'Direção do IAD',
+        course: null,
+        head_role: 'Diretor(a)',
+        email: 'direcao.iad@ufjf.br',
+        sei_url: '',
         sort_order: 20,
         active: true
     },

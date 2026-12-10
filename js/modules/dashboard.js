@@ -7,7 +7,7 @@
 import { store } from '../services/store.js';
 import { computeAvailableRoomsForWindow, getEffectiveClassesForDate } from '../services/calendar-sync.js';
 import { openBookingModal } from './agenda.js';
-import { openLoanTermModal } from './operations.js';
+import { openLoanModal } from './operations.js';
 import { PERIOD_TIMES } from '../data/default-settings-seed.js';
 import {
     POSTIT_COLORS,
@@ -227,7 +227,7 @@ export function renderDashboard(container, navigateTo, options = {}) {
                 <div class="card-header">
                     <h3><i class="fa-solid fa-handshake"></i> Itens Emprestados (${activeLoans.length})</h3>
                     <div class="flex-row gap-xs">
-                        <button type="button" class="btn btn-xs btn-secondary" id="dash-loan-term"><i class="fa-solid fa-print"></i> Termo</button>
+                        <button type="button" class="btn btn-xs btn-primary" id="dash-new-loan"><i class="fa-solid fa-plus"></i> Novo Empréstimo</button>
                         <button type="button" class="btn btn-ghost btn-sm" data-nav="emprestimos">Gerenciar <i class="fa-solid fa-arrow-right"></i></button>
                     </div>
                 </div>
@@ -241,7 +241,6 @@ export function renderDashboard(container, navigateTo, options = {}) {
                                     <div class="text-xs text-muted">${escapeHTML(l.requester_name)} • ${escapeHTML(l.destination)} (${formatDateBR(l.date_out)})</div>
                                 </div>
                                 <div class="flex-row gap-xs">
-                                    <button type="button" class="btn btn-xs btn-secondary" data-dash-term="${escapeHTML(l.id)}" title="Imprimir Termo"><i class="fa-solid fa-print"></i></button>
                                     <button type="button" class="btn btn-xs btn-primary" data-dash-return="${escapeHTML(l.id)}" title="Registrar Devolução">Devolver</button>
                                 </div>
                             </div>`).join('')}</div>`}
@@ -276,15 +275,8 @@ export function renderDashboard(container, navigateTo, options = {}) {
         renderDashboard(container, navigateTo);
     });
 
-    container.querySelector('#dash-loan-term')?.addEventListener('click', () => {
-        openLoanTermModal();
-    });
-
-    container.querySelectorAll('[data-dash-term]').forEach(b => {
-        b.addEventListener('click', () => {
-            const loan = activeLoans.find(x => x.id === b.dataset.dashTerm);
-            if (loan) openLoanTermModal(loan);
-        });
+    container.querySelector('#dash-new-loan')?.addEventListener('click', () => {
+        openLoanModal(null, () => renderDashboard(container, navigateTo));
     });
 
     container.querySelectorAll('[data-dash-return]').forEach(b => {

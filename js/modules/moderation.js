@@ -7,7 +7,7 @@
  */
 
 import { store } from '../services/store.js';
-import { authService, isSecretariaAdmin } from '../services/auth-service.js';
+import { authService, generateTemporaryPassword, isSecretariaAdmin } from '../services/auth-service.js';
 import { checkBookingConflicts, triggerGoogleCalendarSync } from '../services/calendar-sync.js';
 import { escapeHTML, formatDateBR, formatDateTimeBR, showToast } from '../utils/dom.js';
 
@@ -346,6 +346,154 @@ function openDeleteUserConfirmModal(targetUser, onConfirmed) {
     });
 }
 
+function openResetPasswordModal(targetUser, onDone) {
+    const modalRoot = document.getElementById('modal-root');
+    if (!modalRoot || !targetUser) return;
+
+    const initialTemp = generateTemporaryPassword();
+
+    modalRoot.innerHTML = `
+        <div class="modal-backdrop active" id="rst-pwd-backdrop">
+            <div class="modal-card">
+                <div class="modal-header">
+                    <h3><i class="fa-solid fa-key"></i> Resetar Senha do Usuário</h3>
+                    <button type="button" class="btn-icon" id="rst-pwd-close" aria-label="Fechar"><i class="fa-solid fa-xmark"></i></button>
+                </div>
+                <div class="modal-body form-stack">
+                    <div class="banner-alert banner-warning">
+                        <i class="fa-solid fa-circle-info"></i>
+                        <div>
+                            Esta nova senha substituirá a atual em <code>secretaria_usuarios</code> e passará a valer imediatamente tanto na <strong>Secretaria Virtual</strong> quanto no sistema de <strong>Licitação (DFD)</strong>.
+                        </div>
+                    </div>
+
+                    <div class="info-note">
+                        <div><strong>Usuário:</strong> ${escapeHTML(targetUser.nome || '—')}</div>
+                        <div><strong>E-mail:</strong> ${escapeHTML(targetUser.email || '—')}</div>
+                        <div><strong>SIAPE / Matrícula:</strong> ${escapeHTML(targetUser.siape || '—')}</div>
+                    </div>
+
+                    <form id="form-reset-user-pwd" class="form-stack">
+                        <div class="form-group">
+                            <label for="rst-pwd-input">Nova Senha Temporária (mín. 6 caracteres) *</label>
+                            <div class="flex-row gap-sm">
+                                <input type="text" id="rst-pwd-input" class="input mono-text" value="${escapeHTML(initialTemp)}" minlength="6" required autocomplete="off">
+                                <button type="button" class="btn btn-secondary btn-sm nowrap" id="rst-gen-btn" title="Gerar nova senha aleatória">
+                                    <i class="fa-solid fa-shuffle"></i> Gerar Outra
+                                </button>
+                            </div>
+                        </div>
+
+                        <div id="rst-pwd-result" class="hidden"></div>
+
+                        <div class="modal-footer" id="rst-pwd-actions">
+                            <button type="button" class="btn btn-secondary" id="rst-pwd-cancel">Cancelar</button>
+                            <button type="submit" class="btn btn-primary" id="rst-pwd-submit">
+                                <i class="fa-solid fa-key"></i> Redefinir Senha
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+    `;
+
+    const close = () => { modalRoot.innerHTML = ''; };
+    modalRoot.querySelector('#rst-pwd-close')?.addEventListener('click', close);
+    modalRoot.querySelector('#rst-pwd-cancel')?.addEventListener('click', close);
+    modalRoot.querySelector('#rst-pwd-backdrop')?.addEventListener('click', (e) => {
+        if (e.target.id === 'rst-pwd-backdrop') close();
+    });
+
+    const pwdInput = modalRoot.querySelector('#rst-pwd-input');
+    modalRoot.querySelector('#rst-gen-btn')?.addEventListener('click', () => {
+        if (pwdInput) {
+            pwdInput.value = generateTemporaryPassword();
+            pwdInput.focus();
+            pwdInput.select();
+        }
+    });
+
+    const form = modalRoot.querySelector('#form-reset-user-pwd');
+    const submitBtn = modalRoot.querySelector('#rst-pwd-submit');
+    const resultBox = modalRoot.querySelector('#rst-pwd-result');
+
+    form?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (store.isDemoSession()) {
+            showToast('Modo demonstração: redefinição de senha desabilitada para proteger a base real.', 'info');
+            return;
+        }
+        const novaSenha = (pwdInput?.value || '').trim();
+        if (novaSenha.length < 6) {
+            showToast('Informe uma senha com no mínimo 6 caracteres.', 'warning');
+            return;
+        }
+
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Redefinindo...';
+
+        const res = await authService.resetarSenhaUsuario(targetUser.id, novaSenha);
+        if (!res.success) {
+            submitBtn.disabled = false;
+            submitBtn.innerHTML = '<i class="fa-solid fa-key"></i> Redefinir Senha';
+            showToast(`Erro ao redefinir senha: ${res.error?.message || 'Execute sql/02_v2_auth_and_rls.sql'}`, 'error');
+            return;
+        }
+
+        await store.logAudit(
+            'MOD_RESET_PASSWORD',
+            `Senha redefinida pelo administrador para ${targetUser.nome || ''} (${targetUser.email || ''})`,
+            'secretaria_usuarios',
+            targetUser.id
+        );
+
+        const instructionsText =
+            `Olá, ${targetUser.nome || 'servidor(a)'}!\n\n` +
+            `Sua senha de acesso à Secretaria Virtual do IAD / UFJF foi redefinida conforme solicitação.\n\n` +
+            `• E-mail / Login: ${targetUser.email || targetUser.siape}\n` +
+            `• Senha temporária: ${novaSenha}\n\n` +
+            `Após entrar, você pode alterá-la pelo ícone de chave no canto inferior esquerdo do menu.`;
+
+        const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(targetUser.email || '')}&su=${encodeURIComponent('Redefinição de Senha — Secretaria Virtual IAD/UFJF')}&body=${encodeURIComponent(instructionsText)}`;
+
+        if (pwdInput) pwdInput.readOnly = true;
+        modalRoot.querySelector('#rst-gen-btn')?.setAttribute('disabled', 'true');
+        submitBtn.classList.add('hidden');
+        const cancelBtn = modalRoot.querySelector('#rst-pwd-cancel');
+        if (cancelBtn) cancelBtn.textContent = 'Fechar';
+
+        resultBox.className = 'banner-alert banner-success';
+        resultBox.innerHTML = `
+            <i class="fa-solid fa-circle-check"></i>
+            <div style="flex:1;">
+                <strong>Senha redefinida com sucesso!</strong> Enviei abaixo as opções para repassar a senha temporária ao usuário:
+                <div class="flex-row flex-wrap gap-sm mt-sm">
+                    <button type="button" class="btn btn-xs btn-secondary" id="rst-copy-btn">
+                        <i class="fa-regular fa-copy"></i> Copiar Instruções + Senha
+                    </button>
+                    ${targetUser.email ? `
+                    <a href="${escapeHTML(gmailUrl)}" target="_blank" rel="noopener" class="btn btn-xs btn-primary">
+                        <i class="fa-solid fa-paper-plane"></i> Enviar por Gmail
+                    </a>` : ''}
+                </div>
+            </div>
+        `;
+
+        resultBox.querySelector('#rst-copy-btn')?.addEventListener('click', async () => {
+            try {
+                await navigator.clipboard.writeText(instructionsText);
+                showToast('Instruções e senha temporária copiadas!', 'success');
+            } catch {
+                showToast('Copie manualmente a senha exibida acima.', 'info');
+            }
+        });
+
+        showToast(`Senha de ${targetUser.nome || targetUser.email} redefinida!`, 'success');
+        if (typeof onDone === 'function') onDone();
+    });
+}
+
 function renderModUsers(target, users, onRefresh) {
     const currentUser = store.state.sessionUser;
 
@@ -369,6 +517,7 @@ function renderModUsers(target, users, onRefresh) {
                                     ${u.status !== 'aprovado' ? `<button class="btn btn-xs btn-primary" data-approve-usr="${escapeHTML(u.id)}">Aprovar</button>` : ''}
                                     ${u.status !== 'rejeitado' ? `<button class="btn btn-xs btn-ghost text-danger" data-reject-usr="${escapeHTML(u.id)}">Recusar</button>` : ''}
                                     ${u.status === 'aprovado' ? `<button class="btn btn-xs btn-secondary" data-toggle-adm="${escapeHTML(u.id)}" data-cur="${u.is_admin ? '1' : '0'}">${u.is_admin ? 'Remover Admin' : 'Tornar Admin'}</button>` : ''}
+                                    <button type="button" class="btn btn-xs btn-secondary" data-reset-pwd="${escapeHTML(u.id)}" title="Definir nova senha temporária"><i class="fa-solid fa-key"></i> Resetar Senha</button>
                                     ${self
                                         ? '<span class="badge badge-info" title="Conta atualmente conectada">Você</span>'
                                         : (canDeleteModUser(u, currentUser)
@@ -468,6 +617,15 @@ function renderModUsers(target, users, onRefresh) {
                 showToast(`Erro ao excluir: ${res.error?.message || 'Execute sql/02_v2_auth_and_rls.sql'}`, 'error');
                 return false;
             });
+        });
+    });
+
+    target.querySelectorAll('[data-reset-pwd]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const uid = btn.dataset.resetPwd;
+            const targetUser = users.find(u => String(u.id) === String(uid));
+            if (!targetUser) return;
+            openResetPasswordModal(targetUser);
         });
     });
 }

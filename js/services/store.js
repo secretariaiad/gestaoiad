@@ -8,14 +8,66 @@
  */
 
 import { supabaseClient } from './supabase-client.js';
-import { IAD_ORGANS_SEED } from '../data/iad-organs-seed.js';
+import { IAD_ORGANS_SEED, IAD_DEPARTMENTS } from '../data/iad-organs-seed.js';
 import { ROOMS_SEED } from '../data/rooms-seed.js';
 import { PHONE_CATALOG_SEED } from '../data/phone-catalog-seed.js';
 import { DEFAULT_SETTINGS_SEED, DEFAULT_SEMESTERS_SEED } from '../data/default-settings-seed.js';
 import { getUnreadMuralNotes } from '../utils/mural-notes.js';
-import { generateId } from '../utils/dom.js';
+import { generateId, normalizeStr } from '../utils/dom.js';
 
 const LOCAL_PREFIX = 'iad_v2_';
+
+function normalizeLegacyRole(rawRole, rawCargo = '') {
+    const check = (val) => {
+        const norm = normalizeStr(val);
+        if (!norm) return '';
+        if (norm === 'teacher' || norm === 'professor' || norm === 'docente' || norm.includes('docent') || norm.includes('prof')) {
+            return 'DOCENTE';
+        }
+        if (norm === 'tae' || norm.includes('tecnic')) {
+            return 'TAE';
+        }
+        if (norm.includes('terceir')) {
+            return 'TERCEIRIZADO';
+        }
+        return '';
+    };
+    return check(rawRole) || check(rawCargo) || 'DOCENTE';
+}
+
+function normalizeLegacyDepartment(rawDept) {
+    const clean = String(rawDept || '').trim();
+    if (!clean) return '';
+    const norm = normalizeStr(clean);
+    const matched = IAD_DEPARTMENTS.find(d => normalizeStr(d) === norm);
+    return matched || clean;
+}
+
+/**
+ * Converte um registro da tabela v1 `public.employees` para o formato seguro de `v2_employees`
+ * (sem copiar CPF ou outros campos sensíveis).
+ */
+export function mapLegacyEmployeeToV2(emp = {}) {
+    const rawId = emp?.id != null ? String(emp.id).trim() : '';
+    const id = rawId ? (rawId.startsWith('leg-') ? rawId : `leg-${rawId}`) : generateId('leg');
+    const rawGender = String(emp?.gender || '').trim().toUpperCase();
+    const gender = ['M', 'F', 'N'].includes(rawGender) ? rawGender : 'N';
+
+    return {
+        id,
+        name: String(emp?.name || emp?.nome || '').trim(),
+        role: normalizeLegacyRole(emp?.role, emp?.cargo),
+        cargo: String(emp?.cargo || '').trim(),
+        department: normalizeLegacyDepartment(emp?.department || emp?.dept || ''),
+        organ_id: String(emp?.organ_id || '').trim(),
+        email: String(emp?.email || '').trim().toLowerCase(),
+        phone: String(emp?.phone || emp?.telefone || emp?.ramal || '').trim(),
+        registration: String(emp?.registration || emp?.siape || emp?.matricula || '').trim(),
+        gender,
+        active: emp?.active !== false,
+        updated_at: emp?.updated_at || new Date().toISOString()
+    };
+}
 
 function readLocal(key, fallback) {
     try {
@@ -55,6 +107,7 @@ export const store = {
         scholars: [],
         interruptions: [],
         employees: [],
+        employeesFromLegacy: false,
         labs: [],
         keys: [],
         meetings: [],
@@ -156,6 +209,7 @@ export const store = {
             this._hydrateCollection('scholars', null, []);
             this._hydrateCollection('interruptions', null, []);
             this._hydrateCollection('employees', null, []);
+            this.state.employeesFromLegacy = false;
             this._hydrateCollection('labs', null, []);
             this._hydrateCollection('keys', null, []);
             this._hydrateCollection('meetings', null, []);
@@ -202,6 +256,14 @@ export const store = {
         this._hydrateCollection('scholars', scholarsRes, []);
         this._hydrateCollection('interruptions', interrRes, []);
         this._hydrateCollection('employees', empRes, []);
+        this.state.employeesFromLegacy = false;
+        if (!empRes?.error && Array.isArray(empRes?.data) && empRes.data.length === 0) {
+            const legacyEmps = await this.fetchLegacyEmployees();
+            if (legacyEmps.length > 0) {
+                this.state.employees = legacyEmps;
+                this.state.employeesFromLegacy = true;
+            }
+        }
         this._hydrateCollection('labs', labsRes, []);
         this._hydrateCollection('keys', keysRes, []);
         this._hydrateCollection('meetings', meetRes, []);
@@ -226,9 +288,13 @@ export const store = {
                 const merged = seedDefault.map(seedItem => {
                     const row = byPk.get(seedItem[mergePk]);
                     if (!row) return structuredClone(seedItem);
-                    return (stateKey === 'organs' && row.email == null && seedItem.email)
-                        ? { ...row, email: seedItem.email }
-                        : row;
+                    if (stateKey === 'organs') {
+                        const patched = { ...row };
+                        if (patched.email == null && seedItem.email) patched.email = seedItem.email;
+                        if (patched.sei_url == null && seedItem.sei_url) patched.sei_url = seedItem.sei_url;
+                        return patched;
+                    }
+                    return row;
                 });
                 res.data.forEach(item => {
                     if (!seedDefault.some(s => s[mergePk] === item[mergePk])) merged.push(item);
@@ -241,9 +307,11 @@ export const store = {
                     const seedByPk = new Map(seedDefault.map(s => [s[mergePk], s]));
                     hydrated = res.data.map(item => {
                         const seedItem = seedByPk.get(item[mergePk]);
-                        return (item.email == null && seedItem?.email)
-                            ? { ...item, email: seedItem.email }
-                            : item;
+                        if (!seedItem) return item;
+                        const patched = { ...item };
+                        if (patched.email == null && seedItem.email) patched.email = seedItem.email;
+                        if (patched.sei_url == null && seedItem.sei_url) patched.sei_url = seedItem.sei_url;
+                        return patched;
                     });
                 }
                 this.state[stateKey] = hydrated;
@@ -270,6 +338,103 @@ export const store = {
         } else {
             this.state.settings = localSettings;
         }
+    },
+
+    /**
+     * Consulta read-only em `public.employees` (v1) sem ativar Preview Mode em erro.
+     */
+    async fetchLegacyEmployees() {
+        try {
+            const res = await supabaseClient.select('employees', 'select=*');
+            if (res?.error || !Array.isArray(res?.data)) return [];
+            return res.data
+                .map(mapLegacyEmployeeToV2)
+                .filter(e => e.name)
+                .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+        } catch {
+            return [];
+        }
+    },
+
+    /**
+     * Sincroniza servidores da tabela v1 `employees` (read-only) para `v2_employees`
+     * sem duplicar por e-mail ou nome normalizado.
+     */
+    async importLegacyEmployeesToV2() {
+        const legacyEmps = await this.fetchLegacyEmployees();
+        if (legacyEmps.length === 0) {
+            return { success: false, imported: 0, message: 'Nenhum servidor encontrado no sistema atual (employees).' };
+        }
+
+        let existingV2 = [];
+        if (!supabaseClient.previewMode && !this.isDemoSession()) {
+            const v2Res = await supabaseClient.select('v2_employees', 'select=*');
+            if (v2Res?.error) {
+                if (!v2Res.error.missingTable) {
+                    return {
+                        success: false,
+                        imported: 0,
+                        error: v2Res.error,
+                        message: v2Res.error.message || 'Falha ao consultar servidores existentes em v2_employees.'
+                    };
+                }
+                existingV2 = this.state.employeesFromLegacy
+                    ? []
+                    : (Array.isArray(this.state.employees) ? [...this.state.employees] : []);
+            } else if (Array.isArray(v2Res?.data)) {
+                existingV2 = v2Res.data;
+            }
+        } else {
+            existingV2 = this.state.employeesFromLegacy
+                ? []
+                : (Array.isArray(this.state.employees) ? [...this.state.employees] : []);
+        }
+
+        const seenIds = new Set();
+        const seenEmails = new Set();
+        const seenNames = new Set();
+        for (const emp of existingV2) {
+            const id = String(emp?.id || '').trim();
+            const email = String(emp?.email || '').trim().toLowerCase();
+            const name = normalizeStr(emp?.name || '');
+            if (id) seenIds.add(id);
+            if (email) seenEmails.add(email);
+            if (name) seenNames.add(name);
+        }
+
+        const nowISO = new Date().toISOString();
+        const toInsert = [];
+        for (const leg of legacyEmps) {
+            if (!leg.name) continue;
+            const id = String(leg.id || '').trim();
+            const email = String(leg.email || '').trim().toLowerCase();
+            const normName = normalizeStr(leg.name);
+            if ((id && seenIds.has(id)) || (email && seenEmails.has(email)) || (normName && seenNames.has(normName))) {
+                continue;
+            }
+            if (id) seenIds.add(id);
+            if (email) seenEmails.add(email);
+            if (normName) seenNames.add(normName);
+            toInsert.push({ ...leg, updated_at: nowISO });
+        }
+
+        if (toInsert.length > 0 && !supabaseClient.previewMode && !this.isDemoSession()) {
+            const { error } = await supabaseClient.upsert('v2_employees', toInsert, 'id');
+            if (error && !error.missingTable) {
+                return { success: false, imported: 0, error, message: error.message || 'Falha ao salvar servidores em v2_employees.' };
+            }
+        }
+
+        const merged = [...existingV2, ...toInsert]
+            .filter(e => e && e.name && e.active !== false)
+            .sort((a, b) => String(a.name).localeCompare(String(b.name), 'pt-BR'));
+
+        this.state.employees = merged;
+        this.state.employeesFromLegacy = false;
+        writeLocal('employees', merged);
+        this.notify();
+
+        return { success: true, imported: toInsert.length, total: merged.length };
     },
 
     /**

@@ -382,9 +382,11 @@ export function renderRoomsAndKeys(container) {
 export const renderRoomsCatalog = renderRoomsAndKeys;
 
 // ============================================================================
-// 4. ORGANOGRAMA DO IAD, SERVIDORES & E-MAILS EM LOTE
+// 4. ORGANOGRAMA DO IAD & SERVIDORES CADASTRADOS
 // ============================================================================
 let empSearch = '';
+let empRoleFilter = 'ALL';
+let empDeptFilter = 'ALL';
 let organViewMode = 'tree'; // 'tree' | 'list'
 const collapsedOrganIds = new Set();
 
@@ -426,9 +428,9 @@ function renderOrganNodeCard(organ, { hasChildren = false, isCollapsed = false, 
         : (organ.head_role || 'Chefia / Coordenação não definida');
 
     return `
-        <div class="org-node-card ${getOrganTypeClass(organ.organ_type)} ${listMode ? 'org-node-list-card' : ''}" data-organ-id="${escapeHTML(organ.id)}" ${listMode ? `style="margin-left:${Math.min(depth, 5) * 24}px;"` : ''}>
+        <div class="org-node-card ${getOrganTypeClass(organ.organ_type)} ${listMode ? 'org-node-list-card' : ''}" data-organ-id="${escapeHTML(organ.id)}" ${listMode ? `style="margin-left:${Math.min(depth, 5) * 18}px;"` : ''}>
             <div class="org-node-head">
-                <div class="flex-row gap-xs flex-wrap">
+                <div class="flex-row gap-xs flex-wrap" style="min-width:0;">
                     ${listMode && depth > 0 ? '<span class="text-muted text-xs">↳</span>' : ''}
                     ${hasChildren ? `
                         <button type="button" class="org-collapse-btn" data-org-toggle="${escapeHTML(organ.id)}" title="${isCollapsed ? 'Expandir ramo' : 'Recolher ramo'}">
@@ -452,7 +454,7 @@ function renderOrganNodeCard(organ, { hasChildren = false, isCollapsed = false, 
                 <div><i class="fa-solid fa-user-tie"></i> <span>${escapeHTML(headDisplay)}</span></div>
                 <div class="flex-row gap-xs flex-wrap">
                     <span class="badge badge-neutral"><i class="fa-solid fa-users"></i> ${members.length} membro(s)</span>
-                    ${organ.email ? `<span class="mono-text text-xs text-muted">${escapeHTML(organ.email)}</span>` : ''}
+                    ${organ.email ? `<span class="mono-text text-xs text-muted org-node-email">${escapeHTML(organ.email)}</span>` : ''}
                 </div>
                 <div class="org-last-edit">
                     <i class="fa-regular fa-clock"></i> Última edição: ${escapeHTML(lastEdited)}
@@ -492,6 +494,56 @@ function renderSubtreeHtml(nodes = []) {
     `;
 }
 
+function renderBranchColumn(node) {
+    const grandKids = Array.isArray(node.children) ? node.children : [];
+    const childHasKids = grandKids.length > 0;
+    const childCollapsed = collapsedOrganIds.has(node.id);
+    return `
+        <div class="org-branch-col">
+            ${renderOrganNodeCard(node, { hasChildren: childHasKids, isCollapsed: childCollapsed })}
+            ${childHasKids && !childCollapsed ? renderSubtreeHtml(grandKids) : ''}
+        </div>
+    `;
+}
+
+function renderExecutiveTiers(parentNode) {
+    const children = Array.isArray(parentNode.children) ? parentNode.children : [];
+    const execChildren = children.filter(c => c.organ_type === 'Direção');
+    const otherSupport = children.filter(c => c.organ_type !== 'Departamento' && c.organ_type !== 'Direção');
+    const deptChildren = children.filter(c => c.organ_type === 'Departamento');
+
+    return `
+        <div class="org-root-connector-down"></div>
+        ${otherSupport.length > 0 ? `
+            <div class="org-tier-wrap">
+                <div class="org-tier-label"><i class="fa-solid fa-building-user"></i> ${parentNode.organ_type === 'Conselho' ? 'Órgãos Vinculados ao Conselho' : 'Secretarias e Unidades de Apoio'}</div>
+                <div class="org-support-grid">
+                    ${otherSupport.map(renderBranchColumn).join('')}
+                </div>
+            </div>
+        ` : ''}
+        ${execChildren.map(execNode => {
+            const execKids = Array.isArray(execNode.children) ? execNode.children : [];
+            const execHasKids = execKids.length > 0;
+            const execCollapsed = collapsedOrganIds.has(execNode.id);
+            return `
+                <div class="org-root-node-wrap">
+                    ${renderOrganNodeCard(execNode, { hasChildren: execHasKids, isCollapsed: execCollapsed })}
+                </div>
+                ${execHasKids && !execCollapsed ? renderExecutiveTiers(execNode) : ''}
+            `;
+        }).join('')}
+        ${deptChildren.length > 0 ? `
+            <div class="org-tier-wrap">
+                <div class="org-tier-label"><i class="fa-solid fa-layer-group"></i> Departamentos Acadêmicos, Colegiados e NDEs</div>
+                <div class="org-dept-grid">
+                    ${deptChildren.map(renderBranchColumn).join('')}
+                </div>
+            </div>
+        ` : ''}
+    `;
+}
+
 function renderRootOrganTreeHtml(tree = []) {
     if (!tree.length) {
         return '<p class="empty-muted p-lg">Nenhuma unidade cadastrada no organograma.</p>';
@@ -507,35 +559,16 @@ function renderRootOrganTreeHtml(tree = []) {
                 <div class="org-root-node-wrap">
                     ${renderOrganNodeCard(root, { hasChildren, isCollapsed })}
                 </div>
-                ${hasChildren && !isCollapsed ? `
-                    <div class="org-root-connector-down"></div>
-                    <div class="org-level1-grid">
-                        ${children.map(child => {
-                            const grandKids = Array.isArray(child.children) ? child.children : [];
-                            const childHasKids = grandKids.length > 0;
-                            const childCollapsed = collapsedOrganIds.has(child.id);
-                            return `
-                                <div class="org-branch-col">
-                                    ${renderOrganNodeCard(child, { hasChildren: childHasKids, isCollapsed: childCollapsed })}
-                                    ${childHasKids && !childCollapsed ? renderSubtreeHtml(grandKids) : ''}
-                                </div>
-                            `;
-                        }).join('')}
-                    </div>
-                ` : ''}
+                ${hasChildren && !isCollapsed ? renderExecutiveTiers(root) : ''}
             </div>
         `;
     }).join('');
 }
 
-export function renderOrgansAndPeople(container, options = {}) {
+export function renderOrganogramView(container, options = {}) {
     const activeOrgans = (store.state.organs || []).filter(o => o && o.active !== false);
     const organTree = buildOrganTree(activeOrgans);
     const flatOrgans = flattenOrganTree(organTree);
-
-    const employees = (store.state.employees || [])
-        .filter(e => e.active !== false)
-        .filter(e => !empSearch || normalizeStr(`${e.name} ${e.department} ${e.cargo} ${e.email}`).includes(normalizeStr(empSearch)));
 
     const dispatchNavigate = (route, params = {}) => {
         if (typeof options.onNavigate === 'function') {
@@ -549,20 +582,17 @@ export function renderOrgansAndPeople(container, options = {}) {
         <div class="view-header">
             <div>
                 <span class="eyebrow-tag"><i class="fa-solid fa-sitemap"></i> Estrutura Institucional IAD</span>
-                <h1>Órgãos, Servidores & E-mails em Lote</h1>
-                <p class="subtitle">Organograma hierárquico editável (Direção, Secretarias, DMU, DAD, DAV, Colegiados e NDEs) integrado às convocações.</p>
+                <h1>Organograma Institucional do IAD</h1>
+                <p class="subtitle">Hierarquia editável (Conselho de Unidade, Direção, Secretarias, DMU, DAD, DAV, Colegiados e NDEs) integrada às convocações.</p>
             </div>
             <div class="header-actions">
-                <button class="btn btn-secondary" id="btn-copy-docentes"><i class="fa-solid fa-at"></i> E-mails Docentes</button>
-                <button class="btn btn-secondary" id="btn-copy-taes"><i class="fa-solid fa-at"></i> E-mails TAEs</button>
-                <button class="btn btn-secondary" id="btn-copy-all-mails"><i class="fa-solid fa-envelopes-bulk"></i> Todos E-mails</button>
-                <button class="btn btn-primary" id="btn-new-emp"><i class="fa-solid fa-user-plus"></i> Novo Servidor</button>
+                <button type="button" class="btn btn-primary" id="btn-new-organ"><i class="fa-solid fa-plus"></i> Nova Unidade no Organograma</button>
             </div>
         </div>
 
-        <div class="card mb-lg">
+        <div class="card">
             <div class="card-header">
-                <h3><i class="fa-solid fa-diagram-project"></i> Organograma Institucional do IAD (${activeOrgans.length})</h3>
+                <h3><i class="fa-solid fa-diagram-project"></i> Estrutura Hierárquica (${activeOrgans.length} unidades)</h3>
                 <div class="flex-row gap-sm flex-wrap">
                     <div class="segmented-control" role="group" aria-label="Modo de visualização do organograma">
                         <button type="button" class="seg-btn ${organViewMode === 'tree' ? 'active' : ''}" data-org-view="tree"><i class="fa-solid fa-sitemap"></i> Organograma</button>
@@ -572,7 +602,6 @@ export function renderOrgansAndPeople(container, options = {}) {
                         <button type="button" class="btn btn-sm btn-secondary" id="btn-org-expand-all"><i class="fa-solid fa-angles-down"></i> Expandir</button>
                         <button type="button" class="btn btn-sm btn-secondary" id="btn-org-collapse-all"><i class="fa-solid fa-angles-up"></i> Recolher ramos</button>
                     ` : ''}
-                    <button type="button" class="btn btn-sm btn-primary" id="btn-new-organ"><i class="fa-solid fa-plus"></i> Nova Unidade no Organograma</button>
                 </div>
             </div>
             <div class="card-body organogram-canvas">
@@ -588,27 +617,152 @@ export function renderOrgansAndPeople(container, options = {}) {
                 }
             </div>
         </div>
+    `;
+
+    container.querySelectorAll('[data-org-view]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            organViewMode = btn.dataset.orgView;
+            renderOrganogramView(container, options);
+        });
+    });
+
+    container.querySelector('#btn-org-expand-all')?.addEventListener('click', () => {
+        collapsedOrganIds.clear();
+        renderOrganogramView(container, options);
+    });
+
+    container.querySelector('#btn-org-collapse-all')?.addEventListener('click', () => {
+        activeOrgans.forEach(o => {
+            if (o.parent_id) collapsedOrganIds.add(o.id);
+        });
+        renderOrganogramView(container, options);
+    });
+
+    container.querySelectorAll('[data-org-toggle]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const id = btn.dataset.orgToggle;
+            if (collapsedOrganIds.has(id)) collapsedOrganIds.delete(id);
+            else collapsedOrganIds.add(id);
+            renderOrganogramView(container, options);
+        });
+    });
+
+    container.querySelector('#btn-new-organ')?.addEventListener('click', () => {
+        openOrganModal(null, null, () => renderOrganogramView(container, options));
+    });
+
+    container.querySelectorAll('[data-org-edit]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const organ = activeOrgans.find(o => o.id === btn.dataset.orgEdit);
+            if (organ) openOrganModal(organ, null, () => renderOrganogramView(container, options));
+        });
+    });
+
+    container.querySelectorAll('[data-org-add-child]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const parentId = btn.dataset.orgAddChild;
+            collapsedOrganIds.delete(parentId);
+            openOrganModal(null, parentId, () => renderOrganogramView(container, options));
+        });
+    });
+
+    container.querySelectorAll('[data-org-convoke]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            dispatchNavigate('reunioes', { preselectOrganId: btn.dataset.orgConvoke });
+        });
+    });
+}
+
+export const renderOrgansAndPeople = renderOrganogramView;
+
+export function renderEmployeesView(container) {
+    const allActive = (store.state.employees || []).filter(e => e && e.active !== false);
+    const deptOptions = [...new Set([
+        ...IAD_DEPARTMENTS,
+        ...allActive.map(e => String(e.department || '').trim()).filter(Boolean)
+    ])].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+
+    const employees = allActive.filter(e => {
+        if (empRoleFilter !== 'ALL' && normalizeStr(e.role) !== normalizeStr(empRoleFilter)) return false;
+        if (empDeptFilter !== 'ALL' && normalizeStr(e.department || '') !== normalizeStr(empDeptFilter)) return false;
+        if (empSearch) {
+            const hay = `${e.name} ${e.department} ${e.cargo} ${e.email} ${e.phone} ${e.registration}`;
+            if (!normalizeStr(hay).includes(normalizeStr(empSearch))) return false;
+        }
+        return true;
+    });
+
+    container.innerHTML = `
+        <div class="view-header">
+            <div>
+                <span class="eyebrow-tag"><i class="fa-solid fa-users"></i> Corpo Docente, TAEs & Equipe</span>
+                <h1>Servidores Cadastrados</h1>
+                <p class="subtitle">Consulte e gerencie docentes, TAEs e terceirizados do IAD integrados às convocações, atas e e-mails em lote.</p>
+            </div>
+            <div class="header-actions">
+                <button type="button" class="btn btn-secondary" id="btn-copy-docentes"><i class="fa-solid fa-at"></i> E-mails Docentes</button>
+                <button type="button" class="btn btn-secondary" id="btn-copy-taes"><i class="fa-solid fa-at"></i> E-mails TAEs</button>
+                <button type="button" class="btn btn-secondary" id="btn-copy-all-mails"><i class="fa-solid fa-envelopes-bulk"></i> Todos E-mails</button>
+                <button type="button" class="btn btn-secondary" id="btn-sync-legacy-emp"><i class="fa-solid fa-arrows-rotate"></i> Sincronizar do Sistema Atual</button>
+                <button type="button" class="btn btn-primary" id="btn-new-emp"><i class="fa-solid fa-user-plus"></i> Novo Servidor</button>
+            </div>
+        </div>
+
+        ${store.state.employeesFromLegacy ? `
+            <div class="banner-alert banner-info mb-md">
+                <i class="fa-solid fa-database"></i>
+                <div style="flex:1;">
+                    <strong>Dados exibidos em leitura do Sistema Atual (v1):</strong> A tabela <code>v2_employees</code> ainda não possui registros salvos. Salve uma cópia independente para editar ou gerenciar livremente na v2.0.
+                </div>
+                <button type="button" class="btn btn-sm btn-primary" id="btn-banner-sync-legacy"><i class="fa-solid fa-cloud-arrow-down"></i> Salvar cópia na v2.0</button>
+            </div>
+        ` : ''}
+
+        <div class="card mb-md">
+            <div class="card-body filter-bar">
+                <div class="filter-group" style="flex:1;min-width:220px;">
+                    <label>Buscar servidor</label>
+                    <input type="search" id="emp-search" class="input" placeholder="Nome, e-mail, cargo, departamento..." value="${escapeHTML(empSearch)}">
+                </div>
+                <div class="filter-group">
+                    <label>Categoria</label>
+                    <select id="emp-role-filter" class="input">
+                        <option value="ALL" ${empRoleFilter === 'ALL' ? 'selected' : ''}>Todos (${allActive.length})</option>
+                        <option value="DOCENTE" ${empRoleFilter === 'DOCENTE' ? 'selected' : ''}>DOCENTE (${allActive.filter(e => normalizeStr(e.role) === 'docente').length})</option>
+                        <option value="TAE" ${empRoleFilter === 'TAE' ? 'selected' : ''}>TAE (${allActive.filter(e => normalizeStr(e.role) === 'tae').length})</option>
+                        <option value="TERCEIRIZADO" ${empRoleFilter === 'TERCEIRIZADO' ? 'selected' : ''}>TERCEIRIZADO (${allActive.filter(e => normalizeStr(e.role) === 'terceirizado').length})</option>
+                    </select>
+                </div>
+                <div class="filter-group">
+                    <label>Departamento / Lotação</label>
+                    <select id="emp-dept-filter" class="input">
+                        <option value="ALL">Todos os Departamentos</option>
+                        ${deptOptions.map(d => `<option value="${escapeHTML(d)}" ${empDeptFilter === d ? 'selected' : ''}>${escapeHTML(d)}</option>`).join('')}
+                    </select>
+                </div>
+            </div>
+        </div>
 
         <div class="card">
             <div class="card-header">
-                <h3><i class="fa-solid fa-users"></i> Servidores Cadastrados (${employees.length})</h3>
-                <input type="search" id="emp-search" class="input" placeholder="Filtrar servidor, e-mail ou departamento..." value="${escapeHTML(empSearch)}" style="max-width:300px;">
+                <h3><i class="fa-solid fa-address-card"></i> Lista de Servidores (${employees.length})</h3>
             </div>
             <div class="card-body table-wrap">
-                ${employees.length === 0 ? '<p class="empty-muted p-lg">Nenhum servidor cadastrado ainda. Clique em "Novo Servidor" para adicionar docentes ou TAEs.</p>' : `
+                ${employees.length === 0 ? '<p class="empty-muted p-lg">Nenhum servidor encontrado com os filtros atuais. Clique em "Sincronizar do Sistema Atual" ou "+ Novo Servidor".</p>' : `
                 <table class="data-table">
-                    <thead><tr><th>Nome</th><th>Categoria</th><th>Cargo / Função</th><th>Departamento</th><th>E-mail</th><th>Ações</th></tr></thead>
+                    <thead><tr><th>Nome</th><th>Categoria</th><th>Cargo / Função</th><th>Departamento</th><th>E-mail</th><th>Ramal / Tel.</th><th>Ações</th></tr></thead>
                     <tbody>
                         ${employees.map(e => `
                             <tr>
-                                <td><strong>${escapeHTML(e.name)}</strong></td>
-                                <td><span class="badge ${e.role === 'DOCENTE' ? 'badge-amber' : 'badge-charcoal'}">${escapeHTML(e.role)}</span></td>
+                                <td><strong>${escapeHTML(e.name)}</strong>${e.registration ? `<div class="text-xs text-muted">SIAPE/Mat.: ${escapeHTML(e.registration)}</div>` : ''}</td>
+                                <td><span class="badge ${e.role === 'DOCENTE' ? 'badge-amber' : (e.role === 'TAE' ? 'badge-charcoal' : 'badge-neutral')}">${escapeHTML(e.role)}</span></td>
                                 <td>${escapeHTML(e.cargo || '—')}</td>
                                 <td>${escapeHTML(e.department || '—')}</td>
-                                <td>${escapeHTML(e.email || '—')}</td>
+                                <td>${e.email ? `<span class="mono-text text-xs">${escapeHTML(e.email)}</span>` : '—'}</td>
+                                <td class="nowrap">${escapeHTML(e.phone || '—')}</td>
                                 <td class="nowrap">
-                                    <button class="btn-icon" data-emp-edit="${escapeHTML(e.id)}"><i class="fa-solid fa-pen"></i></button>
-                                    <button class="btn-icon text-danger" data-emp-del="${escapeHTML(e.id)}"><i class="fa-solid fa-trash"></i></button>
+                                    <button type="button" class="btn-icon" data-emp-edit="${escapeHTML(e.id)}" title="Editar"><i class="fa-solid fa-pen"></i></button>
+                                    <button type="button" class="btn-icon text-danger" data-emp-del="${escapeHTML(e.id)}" title="Inativar"><i class="fa-solid fa-trash"></i></button>
                                 </td>
                             </tr>
                         `).join('')}
@@ -618,67 +772,42 @@ export function renderOrgansAndPeople(container, options = {}) {
         </div>
     `;
 
-    container.querySelectorAll('[data-org-view]').forEach(btn => {
-        btn.addEventListener('click', () => {
-            organViewMode = btn.dataset.orgView;
-            renderOrgansAndPeople(container, options);
-        });
-    });
-
-    container.querySelector('#btn-org-expand-all')?.addEventListener('click', () => {
-        collapsedOrganIds.clear();
-        renderOrgansAndPeople(container, options);
-    });
-
-    container.querySelector('#btn-org-collapse-all')?.addEventListener('click', () => {
-        activeOrgans.forEach(o => {
-            if (o.parent_id) collapsedOrganIds.add(o.id);
-        });
-        renderOrgansAndPeople(container, options);
-    });
-
-    container.querySelectorAll('[data-org-toggle]').forEach(btn => {
-        btn.addEventListener('click', () => {
-            const id = btn.dataset.orgToggle;
-            if (collapsedOrganIds.has(id)) collapsedOrganIds.delete(id);
-            else collapsedOrganIds.add(id);
-            renderOrgansAndPeople(container, options);
-        });
-    });
-
-    container.querySelector('#btn-new-organ')?.addEventListener('click', () => {
-        openOrganModal(null, null, () => renderOrgansAndPeople(container, options));
-    });
-
-    container.querySelectorAll('[data-org-edit]').forEach(btn => {
-        btn.addEventListener('click', () => {
-            const organ = activeOrgans.find(o => o.id === btn.dataset.orgEdit);
-            if (organ) openOrganModal(organ, null, () => renderOrgansAndPeople(container, options));
-        });
-    });
-
-    container.querySelectorAll('[data-org-add-child]').forEach(btn => {
-        btn.addEventListener('click', () => {
-            const parentId = btn.dataset.orgAddChild;
-            collapsedOrganIds.delete(parentId);
-            openOrganModal(null, parentId, () => renderOrgansAndPeople(container, options));
-        });
-    });
-
-    container.querySelectorAll('[data-org-convoke]').forEach(btn => {
-        btn.addEventListener('click', () => {
-            dispatchNavigate('reunioes', { preselectOrganId: btn.dataset.orgConvoke });
-        });
-    });
-
-    container.querySelector('#emp-search').addEventListener('input', (e) => {
+    container.querySelector('#emp-search')?.addEventListener('input', (e) => {
         empSearch = e.target.value;
-        renderOrgansAndPeople(container, options);
+        renderEmployeesView(container);
         const again = container.querySelector('#emp-search');
         again?.focus();
         again?.setSelectionRange(empSearch.length, empSearch.length);
     });
-    container.querySelector('#btn-new-emp').addEventListener('click', () => openEmployeeModal(null, () => renderOrgansAndPeople(container, options)));
+    container.querySelector('#emp-role-filter')?.addEventListener('change', (e) => {
+        empRoleFilter = e.target.value;
+        renderEmployeesView(container);
+    });
+    container.querySelector('#emp-dept-filter')?.addEventListener('change', (e) => {
+        empDeptFilter = e.target.value;
+        renderEmployeesView(container);
+    });
+
+    container.querySelector('#btn-new-emp')?.addEventListener('click', () => openEmployeeModal(null, () => renderEmployeesView(container)));
+
+    const runSyncLegacy = async (btn) => {
+        if (btn) btn.disabled = true;
+        const res = await store.importLegacyEmployeesToV2();
+        if (btn) btn.disabled = false;
+        if (!res.success) {
+            showToast(res.message || 'Não foi possível sincronizar servidores do sistema atual.', 'warning');
+            return;
+        }
+        if (res.imported > 0) {
+            showToast(`${res.imported} servidor(es) importado(s) para a v2.0!`, 'success');
+        } else {
+            showToast('Todos os servidores do sistema atual já estão sincronizados na v2.0.', 'info');
+        }
+        renderEmployeesView(container);
+    };
+
+    container.querySelector('#btn-sync-legacy-emp')?.addEventListener('click', (e) => runSyncLegacy(e.currentTarget));
+    container.querySelector('#btn-banner-sync-legacy')?.addEventListener('click', (e) => runSyncLegacy(e.currentTarget));
 
     const copyRoleEmails = async (filterFn, label) => {
         const mails = (store.state.employees || []).filter(e => e.active !== false && e.email && filterFn(e)).map(e => e.email.trim());
@@ -687,18 +816,21 @@ export function renderOrgansAndPeople(container, options = {}) {
         showToast(`${mails.length} e-mail(s) de ${label} copiados!`, 'success');
     };
 
-    container.querySelector('#btn-copy-docentes').addEventListener('click', () => copyRoleEmails(e => normalizeStr(e.role) === 'docente', 'Docentes'));
-    container.querySelector('#btn-copy-taes').addEventListener('click', () => copyRoleEmails(e => normalizeStr(e.role).includes('tae') || normalizeStr(e.role).includes('tecnico'), 'TAEs'));
-    container.querySelector('#btn-copy-all-mails').addEventListener('click', () => copyRoleEmails(() => true, 'Todos'));
+    container.querySelector('#btn-copy-docentes')?.addEventListener('click', () => copyRoleEmails(e => normalizeStr(e.role) === 'docente', 'Docentes'));
+    container.querySelector('#btn-copy-taes')?.addEventListener('click', () => copyRoleEmails(e => normalizeStr(e.role).includes('tae') || normalizeStr(e.role).includes('tecnico'), 'TAEs'));
+    container.querySelector('#btn-copy-all-mails')?.addEventListener('click', () => copyRoleEmails(() => true, 'Todos'));
 
     container.querySelectorAll('[data-emp-edit]').forEach(b => b.addEventListener('click', () => {
         const emp = (store.state.employees || []).find(x => x.id === b.dataset.empEdit);
-        if (emp) openEmployeeModal(emp, () => renderOrgansAndPeople(container, options));
+        if (emp) openEmployeeModal(emp, () => renderEmployeesView(container));
     }));
     container.querySelectorAll('[data-emp-del]').forEach(b => b.addEventListener('click', async () => {
         if (!confirm('Inativar este servidor?')) return;
+        if (store.state.employeesFromLegacy) {
+            await store.importLegacyEmployeesToV2();
+        }
         await store.softDeleteRecord('v2_employees', 'employees', b.dataset.empDel, { active: false });
-        renderOrgansAndPeople(container, options);
+        renderEmployeesView(container);
     }));
 }
 
@@ -863,8 +995,8 @@ export function openOrganModal(existing = null, prefillParentId = null, onSaved 
                     </div>
                     ${meta.portaria ? `<div class="text-xs text-muted mb-xs">Portaria vigente atual: <strong>${escapeHTML(meta.portaria)}</strong></div>` : ''}
                     <div class="form-group">
-                        <label>Nº da Portaria de Alteração ${existing ? '*' : '(opcional ao criar nova unidade)'}</label>
-                        <input type="text" id="org-portaria" class="input" placeholder="Ex: Portaria IAD nº 14/2026" ${existing ? 'required' : ''}>
+                        <label>Nº da Portaria de Alteração (opcional)</label>
+                        <input type="text" id="org-portaria" class="input" placeholder="Ex: Portaria IAD nº 14/2026">
                     </div>
                     ${meta.portaria_history.length > 0 ? `
                         <details class="mt-xs">
@@ -1045,7 +1177,6 @@ export function openOrganModal(existing = null, prefillParentId = null, onSaved 
         const portaria = modalRoot.querySelector('#org-portaria').value.trim();
 
         if (!name) return showToast('Informe o nome da unidade.', 'warning');
-        if (existing && !portaria) return showToast('Informe o nº da Portaria de Alteração.', 'warning');
         if (existing?.id && parentId && (parentId === existing.id || getDescendantIds(allOrgans, existing.id).has(parentId))) {
             return showToast('Unidade superior inválida (geraria ciclo no organograma).', 'warning');
         }
@@ -1094,6 +1225,7 @@ export function openOrganModal(existing = null, prefillParentId = null, onSaved 
 
 function openEmployeeModal(existing, onSaved) {
     const organs = (store.state.organs || []).filter(o => o && o.active !== false);
+    const deptChoices = [...new Set([...IAD_DEPARTMENTS, existing?.department || ''].filter(Boolean))];
     const modalRoot = document.getElementById('modal-root');
 
     modalRoot.innerHTML = `
@@ -1105,7 +1237,7 @@ function openEmployeeModal(existing, onSaved) {
                     <div class="form-group"><label>Categoria *</label><select id="em-role" class="input"><option value="DOCENTE" ${existing?.role === 'DOCENTE' ? 'selected' : ''}>DOCENTE</option><option value="TAE" ${existing?.role === 'TAE' ? 'selected' : ''}>TAE (Técnico-Administrativo)</option><option value="TERCEIRIZADO" ${existing?.role === 'TERCEIRIZADO' ? 'selected' : ''}>TERCEIRIZADO</option></select></div>
                 </div>
                 <div class="form-row">
-                    <div class="form-group"><label>Departamento / Lotação</label><select id="em-dept" class="input">${IAD_DEPARTMENTS.map(d => `<option value="${escapeHTML(d)}" ${existing?.department === d ? 'selected' : ''}>${escapeHTML(d)}</option>`).join('')}</select></div>
+                    <div class="form-group"><label>Departamento / Lotação</label><select id="em-dept" class="input"><option value="">Não definido</option>${deptChoices.map(d => `<option value="${escapeHTML(d)}" ${existing?.department === d ? 'selected' : ''}>${escapeHTML(d)}</option>`).join('')}</select></div>
                     <div class="form-group"><label>Órgão Principal</label><select id="em-organ" class="input"><option value="">Nenhum</option>${organs.map(o => `<option value="${escapeHTML(o.id)}" ${existing?.organ_id === o.id ? 'selected' : ''}>${escapeHTML(o.name)}</option>`).join('')}</select></div>
                 </div>
                 <div class="form-row">
@@ -1115,6 +1247,7 @@ function openEmployeeModal(existing, onSaved) {
                 <div class="form-row">
                     <div class="form-group"><label>E-mail Institucional</label><input type="email" id="em-email" class="input" value="${escapeHTML(existing?.email || '')}"></div>
                     <div class="form-group"><label>Ramal / Telefone</label><input type="text" id="em-phone" class="input" value="${escapeHTML(existing?.phone || '')}"></div>
+                    <div class="form-group"><label>SIAPE / Matrícula</label><input type="text" id="em-reg" class="input" value="${escapeHTML(existing?.registration || '')}"></div>
                 </div>
                 <div class="modal-footer"><button type="button" class="btn btn-secondary" id="em-cancel">Cancelar</button><button type="submit" class="btn btn-primary">Salvar Servidor</button></div>
             </form>
@@ -1125,6 +1258,9 @@ function openEmployeeModal(existing, onSaved) {
     modalRoot.querySelector('#em-cancel').addEventListener('click', close);
     modalRoot.querySelector('#form-v2-emp').addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (store.state.employeesFromLegacy) {
+            await store.importLegacyEmployeesToV2();
+        }
         const rec = {
             id: existing?.id || generateId('emp'),
             name: modalRoot.querySelector('#em-name').value.trim(),
@@ -1133,8 +1269,9 @@ function openEmployeeModal(existing, onSaved) {
             organ_id: modalRoot.querySelector('#em-organ').value,
             cargo: modalRoot.querySelector('#em-cargo').value.trim(),
             gender: modalRoot.querySelector('#em-gender').value,
-            email: modalRoot.querySelector('#em-email').value.trim(),
+            email: modalRoot.querySelector('#em-email').value.trim().toLowerCase(),
             phone: modalRoot.querySelector('#em-phone').value.trim(),
+            registration: modalRoot.querySelector('#em-reg')?.value.trim() ?? (existing?.registration || ''),
             active: true,
             updated_at: new Date().toISOString()
         };

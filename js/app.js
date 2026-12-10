@@ -38,6 +38,7 @@ const ADMIN_DIRECT_SUBROUTES = {
     configuracoes: 'secretaria',
     'salas-chaves': 'consultas',
     'orgaos-pessoas': 'consultas',
+    servidores: 'consultas',
     catalogo: 'consultas'
 };
 
@@ -160,6 +161,7 @@ function renderCurrentView() {
         case 'consultas': renderConsultasHub(host, { ...routeParams, onNavigate: navigateTo }); break;
         case 'salas-chaves': renderConsultasHub(host, { tab: 'salas-chaves', ...routeParams, onNavigate: navigateTo }); break;
         case 'orgaos-pessoas': renderConsultasHub(host, { tab: 'orgaos-pessoas', ...routeParams, onNavigate: navigateTo }); break;
+        case 'servidores': renderConsultasHub(host, { tab: 'servidores', ...routeParams, onNavigate: navigateTo }); break;
         case 'catalogo': renderConsultasHub(host, { tab: 'catalogo', ...routeParams, onNavigate: navigateTo }); break;
         case 'secretaria': renderSecretariaHub(host, routeParams); break;
         case 'emprestimos': renderSecretariaHub(host, { tab: 'emprestimos', ...routeParams }); break;
@@ -300,9 +302,11 @@ function renderAppChrome() {
                         <strong>${escapeHTML(user.nome || user.email)}</strong>
                         <span>${escapeHTML(getUserRoleLabel(user))}</span>
                     </div>
+                    <button type="button" class="btn-icon" id="btn-change-own-pwd" title="Alterar minha senha"><i class="fa-solid fa-key"></i></button>
                     <button type="button" class="btn-icon" id="btn-logout" title="Sair da conta"><i class="fa-solid fa-right-from-bracket"></i></button>
                 </div>
             `;
+            userBox.querySelector('#btn-change-own-pwd')?.addEventListener('click', () => openChangeOwnPasswordModal(user));
             userBox.querySelector('#btn-logout')?.addEventListener('click', () => {
                 authService.logout();
                 window.location.reload();
@@ -359,6 +363,93 @@ function updateNotificationBell() {
             });
         }
     }
+}
+
+// ----------------------------------------------------------------------------
+// ALTERAR PRÓPRIA SENHA (USUÁRIO LOGADO)
+// ----------------------------------------------------------------------------
+function openChangeOwnPasswordModal(user) {
+    const modalRoot = document.getElementById('modal-root');
+    if (!modalRoot || !user) return;
+
+    modalRoot.innerHTML = `
+        <div class="modal-backdrop active" id="own-pwd-backdrop">
+            <div class="modal-card">
+                <div class="modal-header">
+                    <h3><i class="fa-solid fa-key"></i> Alterar Minha Senha</h3>
+                    <button type="button" class="btn-icon" id="own-pwd-close" aria-label="Fechar"><i class="fa-solid fa-xmark"></i></button>
+                </div>
+                <form id="form-own-pwd" class="modal-body form-stack">
+                    <div id="own-pwd-feedback" class="hidden"></div>
+                    <div class="info-note">
+                        Alterando a senha de <strong>${escapeHTML(user.nome || user.email)}</strong> (${escapeHTML(user.email || '')}). Vale também para o sistema DFD.
+                    </div>
+                    <div class="form-group">
+                        <label for="own-cur-pwd">Senha Atual *</label>
+                        <input type="password" id="own-cur-pwd" class="input" required autocomplete="current-password">
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="own-new-pwd">Nova Senha (mín. 6 caracteres) *</label>
+                            <input type="password" id="own-new-pwd" class="input" minlength="6" required autocomplete="new-password">
+                        </div>
+                        <div class="form-group">
+                            <label for="own-new-pwd2">Confirmar Nova Senha *</label>
+                            <input type="password" id="own-new-pwd2" class="input" minlength="6" required autocomplete="new-password">
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" id="own-pwd-cancel">Cancelar</button>
+                        <button type="submit" class="btn btn-primary" id="own-pwd-submit"><i class="fa-solid fa-check"></i> Salvar Nova Senha</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    `;
+
+    const close = () => { modalRoot.innerHTML = ''; };
+    modalRoot.querySelector('#own-pwd-close')?.addEventListener('click', close);
+    modalRoot.querySelector('#own-pwd-cancel')?.addEventListener('click', close);
+    modalRoot.querySelector('#own-pwd-backdrop')?.addEventListener('click', (e) => {
+        if (e.target.id === 'own-pwd-backdrop') close();
+    });
+
+    const feedback = modalRoot.querySelector('#own-pwd-feedback');
+    const showFb = (msg, type = 'danger') => {
+        feedback.className = `banner-alert banner-${type}`;
+        feedback.innerHTML = `<div>${escapeHTML(msg)}</div>`;
+    };
+
+    modalRoot.querySelector('#form-own-pwd')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (user.is_demo || store.isDemoSession()) {
+            showFb('Modo demonstração: alteração de senha desabilitada para contas fictícias.', 'warning');
+            return;
+        }
+        const cur = modalRoot.querySelector('#own-cur-pwd').value;
+        const p1 = modalRoot.querySelector('#own-new-pwd').value;
+        const p2 = modalRoot.querySelector('#own-new-pwd2').value;
+        if (p1 !== p2) {
+            showFb('A confirmação da nova senha não confere.', 'danger');
+            return;
+        }
+
+        const btn = modalRoot.querySelector('#own-pwd-submit');
+        btn.disabled = true;
+        btn.textContent = 'Salvando...';
+
+        const res = await authService.alterarPropriaSenha(user, cur, p1);
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-check"></i> Salvar Nova Senha';
+
+        if (!res.success) {
+            showFb(res.error?.message || 'Não foi possível alterar a senha.', 'danger');
+            return;
+        }
+
+        close();
+        showToast('Sua senha foi alterada com sucesso!', 'success');
+    });
 }
 
 // ----------------------------------------------------------------------------
@@ -563,7 +654,8 @@ function openCommandPalette() {
             { type: 'view', label: 'Interrupções Prediais', group: 'Secretaria', id: 'interrupcoes', icon: 'fa-bolt' },
             { type: 'view', label: 'Configurações & Semestres', group: 'Secretaria', id: 'configuracoes', icon: 'fa-sliders' },
             { type: 'view', label: 'Salas do IAD', group: 'Consultas', id: 'salas-chaves', icon: 'fa-door-open' },
-            { type: 'view', label: 'Órgãos & Servidores IAD', group: 'Consultas', id: 'orgaos-pessoas', icon: 'fa-sitemap' },
+            { type: 'view', label: 'Organograma IAD', group: 'Consultas', id: 'orgaos-pessoas', icon: 'fa-sitemap' },
+            { type: 'view', label: 'Servidores', group: 'Consultas', id: 'servidores', icon: 'fa-users' },
             { type: 'view', label: 'Catálogo Telefônico UFJF', group: 'Consultas', id: 'catalogo', icon: 'fa-address-book' }
         );
     }

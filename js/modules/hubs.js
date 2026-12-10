@@ -5,7 +5,7 @@
  */
 
 import { store } from '../services/store.js';
-import { renderRoomsAndKeys, renderOrgansAndPeople, renderPhoneCatalog, renderScholars } from './academic-people.js';
+import { renderRoomsAndKeys, renderOrganogramView, renderEmployeesView, renderPhoneCatalog, renderScholars } from './academic-people.js';
 import { renderLoans, renderInterruptions } from './operations.js';
 import { renderMeetings } from './meetings.js';
 import { renderSettings } from './settings-ai.js';
@@ -20,7 +20,8 @@ export function renderConsultasHub(container, options = {}) {
 
     const tabs = [
         { id: 'salas-chaves', label: 'Salas do IAD', icon: 'fa-door-open' },
-        { id: 'orgaos-pessoas', label: 'Órgãos & Servidores IAD', icon: 'fa-sitemap' },
+        { id: 'orgaos-pessoas', label: 'Organograma IAD', icon: 'fa-sitemap' },
+        { id: 'servidores', label: 'Servidores', icon: 'fa-users' },
         { id: 'emails', label: 'E-mails em Lote', icon: 'fa-envelopes-bulk' },
         { id: 'catalogo', label: 'Catálogo Telefônico UFJF', icon: 'fa-address-book' }
     ];
@@ -45,7 +46,8 @@ export function renderConsultasHub(container, options = {}) {
 
     const body = container.querySelector('#consultas-hub-body');
     if (consultasTab === 'salas-chaves') renderRoomsAndKeys(body);
-    else if (consultasTab === 'orgaos-pessoas') renderOrgansAndPeople(body, options);
+    else if (consultasTab === 'orgaos-pessoas') renderOrganogramView(body, { onNavigate: options.onNavigate });
+    else if (consultasTab === 'servidores') renderEmployeesView(body);
     else if (consultasTab === 'emails') renderBatchEmailsView(body);
     else renderPhoneCatalog(body);
 }
@@ -60,7 +62,7 @@ function renderBatchEmailsView(container) {
     const renderList = () => {
         const filteredEmp = employees.filter(e => {
             if (roleFilter !== 'ALL' && normalizeStr(e.role) !== normalizeStr(roleFilter)) return false;
-            if (deptFilter !== 'ALL' && e.department !== deptFilter) return false;
+            if (deptFilter !== 'ALL' && normalizeStr(e.department || '') !== normalizeStr(deptFilter)) return false;
             return true;
         });
         const emails = filteredEmp.map(e => e.email.trim());
@@ -103,7 +105,7 @@ function renderBatchEmailsView(container) {
                 <div class="card-header"><h3>Destinatários Selecionados (${emails.length})</h3></div>
                 <div class="card-body">
                     <textarea class="input mono-area" rows="4" readonly>${escapeHTML(emails.join('; '))}</textarea>
-                    ${emails.length === 0 ? '<p class="text-xs text-muted mt-xs">Cadastre servidores com e-mail na aba "Órgãos & Servidores IAD" para preencher esta lista.</p>' : ''}
+                    ${emails.length === 0 ? '<p class="text-xs text-muted mt-xs">Cadastre ou sincronize servidores com e-mail na aba "Servidores" para preencher esta lista.</p>' : ''}
                 </div>
             </div>
 
