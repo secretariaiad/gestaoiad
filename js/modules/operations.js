@@ -133,7 +133,7 @@ export function renderLoans(container, options = {}) {
         await store.upsertRecord('v2_loans', 'loans', {
             ...l,
             status: 'ativo',
-            resp_sec_out: store.state.sessionUser?.nome || 'Secretaria',
+            resp_sec_out: store.getLoggedUserName(),
             date_out: new Date().toISOString(),
             updated_at: new Date().toISOString()
         });
@@ -147,7 +147,7 @@ export function renderLoans(container, options = {}) {
         await store.upsertRecord('v2_loans', 'loans', {
             ...l,
             status: 'devolvido',
-            resp_sec_in: store.state.sessionUser?.nome || 'Secretaria',
+            resp_sec_in: store.getLoggedUserName(),
             date_in: new Date().toISOString(),
             updated_at: new Date().toISOString()
         });
@@ -169,7 +169,6 @@ export function renderLoans(container, options = {}) {
 
 export function openLoanModal(existing = null, onSaved = () => {}) {
     const modalRoot = document.getElementById('modal-root');
-    const secName = store.state.sessionUser?.nome || 'Secretaria';
 
     modalRoot.innerHTML = `
         <div class="modal-backdrop active"><div class="modal-card">
@@ -186,10 +185,7 @@ export function openLoanModal(existing = null, onSaved = () => {}) {
                     <div class="form-group"><label>Retirado por *</label><input type="text" id="ln-user" class="input" value="${escapeHTML(existing?.requester_name || '')}" required></div>
                     <div class="form-group"><label>Destino / Sala *</label><input type="text" id="ln-dest" class="input" value="${escapeHTML(existing?.destination || '')}" required></div>
                 </div>
-                <div class="form-row">
-                    <div class="form-group"><label>Responsável Secretaria</label><input type="text" id="ln-sec" class="input" value="${escapeHTML(existing?.resp_sec_out || secName)}"></div>
-                    <div class="form-group"><label>Previsão de Devolução</label><input type="date" id="ln-ret" class="input" value="${escapeHTML(existing?.expected_return_date || '')}"></div>
-                </div>
+                <div class="form-group"><label>Previsão de Devolução</label><input type="date" id="ln-ret" class="input" value="${escapeHTML(existing?.expected_return_date || '')}"></div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" id="ln-cancel">Cancelar</button>
                     <button type="submit" class="btn btn-primary">Salvar Empréstimo</button>
@@ -208,7 +204,7 @@ export function openLoanModal(existing = null, onSaved = () => {}) {
             qty: parseInt(modalRoot.querySelector('#ln-qty').value, 10) || 1,
             requester_name: modalRoot.querySelector('#ln-user').value.trim(),
             destination: modalRoot.querySelector('#ln-dest').value.trim(),
-            resp_sec_out: modalRoot.querySelector('#ln-sec').value.trim(),
+            resp_sec_out: existing?.resp_sec_out || store.getLoggedUserName(),
             expected_return_date: modalRoot.querySelector('#ln-ret').value || null,
             date_out: existing?.date_out || new Date().toISOString(),
             status: existing?.status || 'ativo',
@@ -260,7 +256,6 @@ export function openLoanTermModal(prefillLoan = null) {
                 <div class="form-row">
                     <div class="form-group"><label>Origem *</label><input type="text" id="lt-orig" class="input" value="IAD / UFJF" required></div>
                     <div class="form-group"><label>Data Limite de Devolução *</label><input type="date" id="lt-ret" class="input" value="${escapeHTML(prefillLoan?.expected_return_date || getLocalISODate())}" required></div>
-                    <div class="form-group"><label>Secretário(a)</label><input type="text" id="lt-sec" class="input" value="${escapeHTML(prefillLoan?.resp_sec_out || store.state.sessionUser?.nome || 'Secretaria do IAD')}"></div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" id="lt-cancel">Fechar</button>
@@ -298,7 +293,7 @@ export function openLoanTermModal(prefillLoan = null) {
         const dest = modalRoot.querySelector('#lt-dest').value.trim();
         const orig = modalRoot.querySelector('#lt-orig').value.trim();
         const ret = formatDateBR(modalRoot.querySelector('#lt-ret').value);
-        const sec = modalRoot.querySelector('#lt-sec').value.trim();
+        const sec = prefillLoan?.resp_sec_out || store.getLoggedUserName();
         const city = inst.city || 'Juiz de Fora';
         const todayExt = dateToExtendedPT(getLocalISODate(), { ordinal: false }).replace(/^ao[s]?\s+/i, '');
 
@@ -718,7 +713,7 @@ function openReqModal(existing, onSaved, initialImageFile = null) {
                     </div>
                 </div>
                 <div class="form-row">
-                    <div class="form-group"><label>Requisitante / Solicitante *</label><input type="text" id="rq-resp" class="input" value="${escapeHTML(existing?.requester_name || store.state.sessionUser?.nome || '')}" required></div>
+                    <div class="form-group"><label>Requisitante / Solicitante *</label><input type="text" id="rq-resp" class="input" value="${escapeHTML(existing?.requester_name || (store.state.sessionUser ? store.getLoggedUserName() : ''))}" required></div>
                     <div class="form-group"><label>Pessoa Contato / Status SIGA (Obs.)</label><input type="text" id="rq-notes" class="input" value="${escapeHTML(existing?.notes || '')}" placeholder="Ex: Contato: ANDRÉ XANDÓ • LIBERADO PARA EXECUCAO"></div>
                 </div>
                 <div class="form-group"><label>Descrição *</label><textarea id="rq-desc" class="input" rows="3" required>${escapeHTML(existing?.description || '')}</textarea></div>
@@ -878,6 +873,7 @@ function openReqModal(existing, onSaved, initialImageFile = null) {
             room_code: modalRoot.querySelector('#rq-room').value,
             requester_name: modalRoot.querySelector('#rq-resp').value.trim(),
             requester_email: existing?.requester_email || store.state.sessionUser?.email || '',
+            responsible_sec: existing?.responsible_sec || store.getLoggedUserName(),
             notes: modalRoot.querySelector('#rq-notes').value.trim(),
             description: modalRoot.querySelector('#rq-desc').value.trim(),
             created_at: createdAt,
@@ -1143,7 +1139,7 @@ export function renderInventory(container) {
             movement_type: dir,
             qty_delta: delta,
             qty_after: nextQty,
-            user_name: store.state.sessionUser?.nome || 'Secretaria',
+            user_name: store.getLoggedUserName(),
             notes: combinedNotes,
             created_at: new Date().toISOString()
         });
@@ -1308,7 +1304,7 @@ function openInventoryMoveModal(item, dir, onSaved) {
             movement_type: dir,
             qty_delta: delta,
             qty_after: nextQty,
-            user_name: store.state.sessionUser?.nome || 'Secretaria',
+            user_name: store.getLoggedUserName(),
             notes,
             created_at: new Date().toISOString()
         });
@@ -1338,9 +1334,20 @@ export function renderContracts(container) {
                 <p class="subtitle">Monitoramento de vigências (alerta automático de 120 dias), fiscais, processos SEI e renovação.</p>
             </div>
             <div class="header-actions">
-                <button class="btn btn-primary" id="btn-new-contract"><i class="fa-solid fa-plus"></i> Novo Contrato</button>
+                <button type="button" class="btn btn-secondary" id="btn-sync-legacy-contracts"><i class="fa-solid fa-arrows-rotate"></i> Sincronizar do Sistema Atual</button>
+                <button type="button" class="btn btn-primary" id="btn-new-contract"><i class="fa-solid fa-plus"></i> Novo Contrato</button>
             </div>
         </div>
+
+        ${store.state.contractsFromLegacy ? `
+            <div class="banner-alert banner-info mb-md">
+                <i class="fa-solid fa-database"></i>
+                <div style="flex:1;">
+                    <strong>Dados exibidos em leitura do Sistema Atual (v1):</strong> A tabela <code>v2_contracts</code> ainda não possui registros salvos. Salve uma cópia independente para editar ou gerenciar livremente na v2.0.
+                </div>
+                <button type="button" class="btn btn-sm btn-primary" id="btn-banner-sync-legacy-contracts"><i class="fa-solid fa-cloud-arrow-down"></i> Salvar na Base v2</button>
+            </div>
+        ` : ''}
 
         ${expiring.length > 0 ? `
         <div class="banner-alert banner-warning mb-md">
@@ -1376,6 +1383,23 @@ export function renderContracts(container) {
         </div></div>
     `;
 
+    const runSyncLegacyContracts = async (btn) => {
+        if (btn) btn.disabled = true;
+        const res = await store.importLegacyContractsToV2();
+        if (btn) btn.disabled = false;
+        if (!res.success) {
+            return showToast(res.message || 'Nenhum contrato encontrado no sistema atual.', 'warning');
+        }
+        if (res.imported > 0) {
+            showToast(`${res.imported} contrato(s) importado(s) para a base v2!`, 'success');
+        } else {
+            showToast('Todos os contratos do sistema atual já estão sincronizados na base v2.', 'info');
+        }
+        renderContracts(container);
+    };
+
+    container.querySelector('#btn-sync-legacy-contracts')?.addEventListener('click', (e) => runSyncLegacyContracts(e.currentTarget));
+    container.querySelector('#btn-banner-sync-legacy-contracts')?.addEventListener('click', (e) => runSyncLegacyContracts(e.currentTarget));
     container.querySelector('#btn-new-contract').addEventListener('click', () => openContractModal(null, () => renderContracts(container)));
     container.querySelectorAll('[data-ct-edit]').forEach(b => b.addEventListener('click', () => {
         const c = contracts.find(x => x.id === b.dataset.ctEdit);
@@ -1383,6 +1407,12 @@ export function renderContracts(container) {
     }));
     container.querySelectorAll('[data-ct-del]').forEach(b => b.addEventListener('click', async () => {
         if (!confirm('Inativar este contrato?')) return;
+        if (store.state.contractsFromLegacy) {
+            const syncRes = await store.importLegacyContractsToV2();
+            if (!syncRes.success) {
+                return showToast(syncRes.message || 'Falha ao salvar cópia na base v2 antes de inativar.', 'error');
+            }
+        }
         await store.softDeleteRecord('v2_contracts', 'contracts', b.dataset.ctDel, { active: false });
         renderContracts(container);
     }));
@@ -1426,6 +1456,12 @@ function openContractModal(existing, onSaved) {
     modalRoot.querySelector('#ct-cancel').addEventListener('click', close);
     modalRoot.querySelector('#form-v2-ct').addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (store.state.contractsFromLegacy) {
+            const syncRes = await store.importLegacyContractsToV2();
+            if (!syncRes.success) {
+                return showToast(syncRes.message || 'Falha ao salvar cópia na base v2 antes de editar.', 'error');
+            }
+        }
         const rec = {
             id: existing?.id || generateId('ct'),
             company: modalRoot.querySelector('#ct-comp').value.trim(),
@@ -1536,7 +1572,7 @@ export function renderInterruptions(container) {
             time_up: container.querySelector('#int-up').value || '',
             notes: container.querySelector('#int-notes').value.trim(),
             active: true,
-            created_by: store.state.sessionUser?.nome || 'Secretaria',
+            created_by: store.getLoggedUserName(),
             created_at: new Date().toISOString()
         };
         await store.upsertRecord('v2_interruptions', 'interruptions', rec);

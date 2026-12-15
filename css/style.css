@@ -761,6 +761,56 @@ p { margin: 0; }
 .badge-danger { background: rgba(177, 17, 22, 0.16); color: var(--danger); }
 .badge-info { background: rgba(37, 99, 235, 0.14); color: var(--info); }
 .badge-neutral { background: var(--bg-subtle); color: var(--text-secondary); }
+.badge-area-musica {
+    background: rgba(253, 185, 19, 0.22);
+    color: #854D0E;
+    border: 1px solid rgba(253, 185, 19, 0.55);
+}
+[data-theme="dark"] .badge-area-musica {
+    color: #FDB913;
+}
+.badge-area-artes {
+    background: rgba(241, 90, 34, 0.16);
+    color: #B11116;
+    border: 1px solid rgba(241, 90, 34, 0.45);
+}
+[data-theme="dark"] .badge-area-artes {
+    color: #FF8A5B;
+}
+
+.classes-dept-groups {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+.classes-dept-section {
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    background: var(--bg-surface);
+}
+.classes-dept-musica {
+    border-left: 4px solid #FDB913;
+}
+.classes-dept-artes {
+    border-left: 4px solid #F15A22;
+}
+.classes-dept-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 14px;
+    border-bottom: 1px solid var(--border-color);
+    font-weight: 700;
+    font-size: 0.88rem;
+}
+.classes-dept-musica .classes-dept-header {
+    background: rgba(253, 185, 19, 0.12);
+}
+.classes-dept-artes .classes-dept-header {
+    background: rgba(241, 90, 34, 0.10);
+}
 
 .tabs-bar, .hub-tabs-bar {
     display: flex;
@@ -2596,5 +2646,272 @@ p { margin: 0; }
     }
     .app-shell.landing-mode ~ .toast-container {
         bottom: 16px;
+    }
+}
+
+/* ============================================================================
+   SECRETARIA HUB — GRADE DE FERRAMENTAS COM ÍCONES + CALENDÁRIO ACADÊMICO 2027
+   ============================================================================ */
+.secretaria-tools-panel {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    padding: 14px 16px;
+    box-shadow: var(--shadow-sm);
+}
+
+.secretaria-tools-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+}
+
+.secretaria-tools-eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 0.78rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-secondary);
+}
+
+.secretaria-tools-eyebrow i {
+    color: var(--iad-orange);
+}
+
+.secretaria-tools-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 10px;
+}
+
+.secretaria-tool-btn {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 11px 13px;
+    border-radius: 12px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-subtle);
+    color: var(--text-primary);
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: transform var(--transition-fast), border-color var(--transition-fast), background var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.secretaria-tool-btn:hover {
+    transform: translateY(-2px);
+    border-color: var(--iad-orange);
+    background: var(--bg-surface);
+    box-shadow: var(--shadow-sm);
+}
+
+.secretaria-tool-btn.active {
+    background: var(--iad-black);
+    border-color: var(--iad-black);
+    color: #FFFFFF;
+    box-shadow: var(--shadow-sm);
+}
+
+[data-theme="dark"] .secretaria-tool-btn.active {
+    background: var(--bg-surface);
+    border-color: var(--iad-yellow);
+    color: var(--text-primary);
+}
+
+.secretaria-tool-icon {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.05rem;
+    flex-shrink: 0;
+    transition: transform var(--transition-fast);
+}
+
+.secretaria-tool-btn:hover .secretaria-tool-icon {
+    transform: scale(1.06);
+}
+
+.sec-accent-terracotta { background: rgba(241, 90, 34, 0.16); color: var(--iad-red-orange); }
+.sec-accent-orange { background: rgba(247, 148, 30, 0.18); color: #C25E00; }
+.sec-accent-amber { background: rgba(253, 185, 19, 0.22); color: #9A5B00; }
+.sec-accent-info { background: rgba(37, 99, 235, 0.14); color: var(--info); }
+.sec-accent-success { background: rgba(31, 122, 76, 0.15); color: var(--success); }
+.sec-accent-purple { background: rgba(124, 58, 237, 0.14); color: #6D28D9; }
+.sec-accent-danger { background: rgba(177, 17, 22, 0.14); color: var(--danger); }
+.sec-accent-neutral { background: rgba(82, 88, 102, 0.14); color: var(--text-secondary); }
+
+[data-theme="dark"] .sec-accent-orange { color: var(--iad-orange); }
+[data-theme="dark"] .sec-accent-amber { color: var(--iad-yellow); }
+[data-theme="dark"] .sec-accent-purple { color: #C4B5FD; }
+[data-theme="dark"] .sec-accent-neutral { color: var(--text-primary); }
+
+.secretaria-tool-btn.active .secretaria-tool-icon {
+    background: rgba(253, 185, 19, 0.18);
+    color: var(--iad-yellow);
+}
+
+.secretaria-tool-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.secretaria-tool-label {
+    font-size: 0.86rem;
+    font-weight: 700;
+    line-height: 1.25;
+}
+
+.secretaria-tool-desc {
+    font-size: 0.74rem;
+    color: var(--text-secondary);
+    line-height: 1.25;
+}
+
+.secretaria-tool-btn.active .secretaria-tool-desc {
+    color: rgba(255, 255, 255, 0.72);
+}
+
+[data-theme="dark"] .secretaria-tool-btn.active .secretaria-tool-desc {
+    color: var(--text-secondary);
+}
+
+.cal2027-summary-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.cal2027-summary-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-left: 4px solid var(--iad-orange);
+    border-radius: var(--radius-md);
+    padding: 13px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    box-shadow: var(--shadow-sm);
+}
+
+.cal2027-sem-label {
+    font-size: 0.74rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--iad-red-orange);
+}
+
+.cal2027-sem-period {
+    font-size: 1.04rem;
+    font-weight: 800;
+    color: var(--text-primary);
+}
+
+.cal2027-sem-meta {
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+}
+
+.cal2027-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.cal2027-search-wrap {
+    position: relative;
+    min-width: 220px;
+    flex: 0 1 280px;
+}
+
+.cal2027-search-wrap i {
+    position: absolute;
+    left: 11px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--text-muted);
+    font-size: 0.84rem;
+    pointer-events: none;
+}
+
+.cal2027-search-wrap .input {
+    padding-left: 32px;
+    width: 100%;
+}
+
+.cal2027-month-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    white-space: nowrap;
+}
+
+.cal2027-month-days {
+    font-size: 0.72rem;
+    color: var(--text-muted);
+}
+
+.cal2027-event-cell {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.cal2027-date-cell {
+    white-space: nowrap;
+}
+
+.cal2027-row-marco {
+    background: rgba(253, 185, 19, 0.08);
+}
+
+.cal2027-row-feriado {
+    background: rgba(177, 17, 22, 0.05);
+}
+
+.cal2027-empty {
+    text-align: center;
+    padding: 24px 12px !important;
+    color: var(--text-muted);
+}
+
+@media (max-width: 640px) {
+    .secretaria-tools-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+    }
+
+    .secretaria-tool-btn {
+        flex-direction: column;
+        align-items: flex-start;
+        padding: 10px;
+        gap: 8px;
+    }
+
+    .cal2027-summary-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .cal2027-search-wrap {
+        width: 100%;
+        flex: 1 1 100%;
+    }
+
+    .cal2027-date-cell {
+        white-space: normal;
     }
 }

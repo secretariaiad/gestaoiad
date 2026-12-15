@@ -33,12 +33,13 @@ let isHydratingSession = false;
 const ADMIN_DIRECT_SUBROUTES = {
     emprestimos: 'secretaria',
     reunioes: 'secretaria',
+    'calendario-2027': 'secretaria',
+    'orgaos-pessoas': 'secretaria',
+    servidores: 'secretaria',
     bolsistas: 'secretaria',
     interrupcoes: 'secretaria',
     configuracoes: 'secretaria',
     'salas-chaves': 'consultas',
-    'orgaos-pessoas': 'consultas',
-    servidores: 'consultas',
     catalogo: 'consultas'
 };
 
@@ -160,15 +161,16 @@ function renderCurrentView() {
         case 'assistente-ia': renderAIAssistant(host); break;
         case 'consultas': renderConsultasHub(host, { ...routeParams, onNavigate: navigateTo }); break;
         case 'salas-chaves': renderConsultasHub(host, { tab: 'salas-chaves', ...routeParams, onNavigate: navigateTo }); break;
-        case 'orgaos-pessoas': renderConsultasHub(host, { tab: 'orgaos-pessoas', ...routeParams, onNavigate: navigateTo }); break;
-        case 'servidores': renderConsultasHub(host, { tab: 'servidores', ...routeParams, onNavigate: navigateTo }); break;
         case 'catalogo': renderConsultasHub(host, { tab: 'catalogo', ...routeParams, onNavigate: navigateTo }); break;
-        case 'secretaria': renderSecretariaHub(host, routeParams); break;
-        case 'emprestimos': renderSecretariaHub(host, { tab: 'emprestimos', ...routeParams }); break;
-        case 'reunioes': renderSecretariaHub(host, { tab: 'reunioes', ...routeParams }); break;
-        case 'bolsistas': renderSecretariaHub(host, { tab: 'bolsistas', ...routeParams }); break;
-        case 'interrupcoes': renderSecretariaHub(host, { tab: 'interrupcoes', ...routeParams }); break;
-        case 'configuracoes': renderSecretariaHub(host, { tab: 'configuracoes', ...routeParams }); break;
+        case 'secretaria': renderSecretariaHub(host, { ...routeParams, onNavigate: navigateTo }); break;
+        case 'emprestimos': renderSecretariaHub(host, { tab: 'emprestimos', ...routeParams, onNavigate: navigateTo }); break;
+        case 'reunioes': renderSecretariaHub(host, { tab: 'reunioes', ...routeParams, onNavigate: navigateTo }); break;
+        case 'calendario-2027': renderSecretariaHub(host, { tab: 'calendario-2027', ...routeParams, onNavigate: navigateTo }); break;
+        case 'orgaos-pessoas': renderSecretariaHub(host, { tab: 'orgaos-pessoas', ...routeParams, onNavigate: navigateTo }); break;
+        case 'servidores': renderSecretariaHub(host, { tab: 'servidores', ...routeParams, onNavigate: navigateTo }); break;
+        case 'bolsistas': renderSecretariaHub(host, { tab: 'bolsistas', ...routeParams, onNavigate: navigateTo }); break;
+        case 'interrupcoes': renderSecretariaHub(host, { tab: 'interrupcoes', ...routeParams, onNavigate: navigateTo }); break;
+        case 'configuracoes': renderSecretariaHub(host, { tab: 'configuracoes', ...routeParams, onNavigate: navigateTo }); break;
         default: renderAgenda(host);
     }
 }
@@ -650,12 +652,13 @@ function openCommandPalette() {
         items.push(
             { type: 'view', label: 'Empréstimos & Termos', group: 'Secretaria', id: 'emprestimos', icon: 'fa-handshake' },
             { type: 'view', label: 'Reuniões: Convocações → Atas', group: 'Secretaria', id: 'reunioes', icon: 'fa-file-signature' },
-            { type: 'view', label: 'Bolsistas Autorizados', group: 'Secretaria', id: 'bolsistas', icon: 'fa-key' },
+            { type: 'view', label: 'Calendário Acadêmico 2027', group: 'Secretaria', id: 'calendario-2027', icon: 'fa-calendar-days' },
+            { type: 'view', label: 'Organograma IAD', group: 'Secretaria', id: 'orgaos-pessoas', icon: 'fa-sitemap' },
+            { type: 'view', label: 'Servidores', group: 'Secretaria', id: 'servidores', icon: 'fa-users' },
+            { type: 'view', label: 'Bolsistas Autorizados', group: 'Secretaria', id: 'bolsistas', icon: 'fa-user-graduate' },
             { type: 'view', label: 'Interrupções Prediais', group: 'Secretaria', id: 'interrupcoes', icon: 'fa-bolt' },
             { type: 'view', label: 'Configurações & Semestres', group: 'Secretaria', id: 'configuracoes', icon: 'fa-sliders' },
             { type: 'view', label: 'Salas do IAD', group: 'Consultas', id: 'salas-chaves', icon: 'fa-door-open' },
-            { type: 'view', label: 'Organograma IAD', group: 'Consultas', id: 'orgaos-pessoas', icon: 'fa-sitemap' },
-            { type: 'view', label: 'Servidores', group: 'Consultas', id: 'servidores', icon: 'fa-users' },
             { type: 'view', label: 'Catálogo Telefônico UFJF', group: 'Consultas', id: 'catalogo', icon: 'fa-address-book' }
         );
     }

@@ -23,12 +23,27 @@ import {
     formatDateTimeBR,
     generateId,
     getLocalISODate,
+    normalizeStr,
     showToast,
     toMinutes
 } from '../utils/dom.js';
 
 let classesCollapsed = false;
 let showPastClasses = false;
+let classesDeptFilter = 'ALL'; // 'ALL' | 'Música' | 'Artes'
+
+export function classifyClassDepartmentGroup(cls = {}) {
+    const dept = String(cls?.department || '').trim();
+    const course = String(cls?.course || '').trim();
+    const combined = normalizeStr(`${dept} ${course}`);
+    if (combined.includes('musica') || /\bdmu\b/.test(combined)) {
+        return 'Música';
+    }
+    if (!dept && /^E\d+/i.test(String(cls?.room_code || '').trim())) {
+        return 'Música';
+    }
+    return 'Artes';
+}
 
 function getCurrentHHMM(now = new Date()) {
     return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
@@ -55,6 +70,65 @@ export function renderDashboard(container, navigateTo, options = {}) {
         return Number.isFinite(em) ? em > nowMinutes : (c.end_time || '') > nowHHMM;
     });
     const displayedClasses = showPastClasses ? todayClasses : activeOrNextClasses;
+    const musicClasses = displayedClasses.filter(c => classifyClassDepartmentGroup(c) === 'Música');
+    const artesClasses = displayedClasses.filter(c => classifyClassDepartmentGroup(c) === 'Artes');
+
+    const renderClassRows = (list, areaLabel) => list.map(c => {
+        const sm = toMinutes(c.start_time);
+        const em = toMinutes(c.end_time);
+        const isNow = Number.isFinite(sm) && Number.isFinite(em) ? (sm <= nowMinutes && em > nowMinutes) : (c.start_time <= nowHHMM && c.end_time > nowHHMM);
+        const isPast = Number.isFinite(em) ? em <= nowMinutes : (c.end_time || '') <= nowHHMM;
+        const areaBadgeClass = areaLabel === 'Música' ? 'badge-area-musica' : 'badge-area-artes';
+        return `
+            <tr class="${isPast ? 'row-muted' : ''}">
+                <td class="nowrap"><strong>${escapeHTML(c.start_time)} – ${escapeHTML(c.end_time)}</strong></td>
+                <td><span class="badge badge-charcoal">${escapeHTML(c.room_code)}</span></td>
+                <td>
+                    <div class="flex-row flex-wrap gap-xs">
+                        <strong>${escapeHTML(c.subject)}</strong>
+                        <span class="badge ${areaBadgeClass}">${escapeHTML(areaLabel)}</span>
+                    </div>
+                    <div class="text-xs text-muted">${escapeHTML(c.department || c.course || '')}</div>
+                </td>
+                <td>${escapeHTML(c.professor || 'A definir')}</td>
+                <td>
+                    ${isNow
+                        ? '<span class="badge badge-success"><i class="fa-solid fa-circle-dot"></i> Em andamento</span>'
+                        : (isPast
+                            ? '<span class="badge badge-neutral">Encerrada</span>'
+                            : '<span class="badge badge-amber">Próxima</span>')}
+                </td>
+            </tr>
+        `;
+    }).join('');
+
+    const renderDeptSubsection = (areaLabel, list) => {
+        const isMusica = areaLabel === 'Música';
+        const sectionClass = isMusica ? 'classes-dept-musica' : 'classes-dept-artes';
+        const badgeClass = isMusica ? 'badge-area-musica' : 'badge-area-artes';
+        const iconClass = isMusica ? 'fa-music' : 'fa-palette';
+        return `
+            <div class="classes-dept-section ${sectionClass}">
+                <div class="classes-dept-header">
+                    <span class="flex-row gap-xs">
+                        <i class="fa-solid ${iconClass}"></i>
+                        <span>${escapeHTML(areaLabel)}</span>
+                    </span>
+                    <span class="badge ${badgeClass}">${list.length} aula(s)</span>
+                </div>
+                ${list.length === 0 ? `
+                    <p class="empty-muted p-md">Nenhuma aula de ${escapeHTML(areaLabel)} neste recorte.</p>
+                ` : `
+                    <div class="table-wrap">
+                        <table class="data-table">
+                            <thead><tr><th>Horário</th><th>Sala</th><th>Disciplina</th><th>Docente</th><th>Status</th></tr></thead>
+                            <tbody>${renderClassRows(list, areaLabel)}</tbody>
+                        </table>
+                    </div>
+                `}
+            </div>
+        `;
+    };
 
     const todayBookings = (s.bookings || [])
         .filter(b => b.booking_date === today && (b.status === 'confirmado' || b.status === 'pendente'))
@@ -147,6 +221,8 @@ export function renderDashboard(container, navigateTo, options = {}) {
                     <div class="flex-row flex-wrap gap-sm">
                         <h3><i class="fa-solid fa-chalkboard-user"></i> Aulas do Dia (${formatDateBR(today)})</h3>
                         <span class="badge badge-amber">${activeOrNextClasses.length} ativa(s)/próxima(s)</span>
+                        <span class="badge badge-area-musica"><i class="fa-solid fa-music"></i> Música (${musicClasses.length})</span>
+                        <span class="badge badge-area-artes"><i class="fa-solid fa-palette"></i> Artes (${artesClasses.length})</span>
                         ${pastClasses.length > 0 ? `
                             <label class="checkbox-inline text-xs">
                                 <input type="checkbox" id="chk-show-past-classes" ${showPastClasses ? 'checked' : ''}>
@@ -163,6 +239,11 @@ export function renderDashboard(container, navigateTo, options = {}) {
                     </div>
                 </div>
                 <div class="card-body ${classesCollapsed ? 'hidden' : ''}">
+                    <div class="tabs-bar mb-md">
+                        <button type="button" class="tab-pill ${classesDeptFilter === 'ALL' ? 'active' : ''}" data-cls-dept="ALL">Todas (${displayedClasses.length})</button>
+                        <button type="button" class="tab-pill ${classesDeptFilter === 'Música' ? 'active' : ''}" data-cls-dept="Música">Música (${musicClasses.length})</button>
+                        <button type="button" class="tab-pill ${classesDeptFilter === 'Artes' ? 'active' : ''}" data-cls-dept="Artes">Artes (${artesClasses.length})</button>
+                    </div>
                     ${displayedClasses.length === 0 ? `
                         <p class="empty-muted">
                             ${todayClasses.length === 0
@@ -170,33 +251,12 @@ export function renderDashboard(container, navigateTo, options = {}) {
                                 : 'Todas as aulas de hoje já encerraram. Marque "Ver aulas anteriores" acima para consultá-las.'}
                         </p>
                     ` : `
-                        <div class="table-wrap">
-                            <table class="data-table">
-                                <thead><tr><th>Horário</th><th>Sala</th><th>Disciplina</th><th>Docente</th><th>Status</th></tr></thead>
-                                <tbody>
-                                    ${displayedClasses.map(c => {
-                                        const sm = toMinutes(c.start_time);
-                                        const em = toMinutes(c.end_time);
-                                        const isNow = Number.isFinite(sm) && Number.isFinite(em) ? (sm <= nowMinutes && em > nowMinutes) : (c.start_time <= nowHHMM && c.end_time > nowHHMM);
-                                        const isPast = Number.isFinite(em) ? em <= nowMinutes : (c.end_time || '') <= nowHHMM;
-                                        return `
-                                            <tr class="${isPast ? 'row-muted' : ''}">
-                                                <td class="nowrap"><strong>${escapeHTML(c.start_time)} – ${escapeHTML(c.end_time)}</strong></td>
-                                                <td><span class="badge badge-charcoal">${escapeHTML(c.room_code)}</span></td>
-                                                <td><strong>${escapeHTML(c.subject)}</strong><div class="text-xs text-muted">${escapeHTML(c.department || '')}</div></td>
-                                                <td>${escapeHTML(c.professor || 'A definir')}</td>
-                                                <td>
-                                                    ${isNow
-                                                        ? '<span class="badge badge-success"><i class="fa-solid fa-circle-dot"></i> Em andamento</span>'
-                                                        : (isPast
-                                                            ? '<span class="badge badge-neutral">Encerrada</span>'
-                                                            : '<span class="badge badge-amber">Próxima</span>')}
-                                                </td>
-                                            </tr>
-                                        `;
-                                    }).join('')}
-                                </tbody>
-                            </table>
+                        <div class="classes-dept-groups">
+                            ${classesDeptFilter === 'ALL'
+                                ? `${renderDeptSubsection('Música', musicClasses)}${renderDeptSubsection('Artes', artesClasses)}`
+                                : (classesDeptFilter === 'Música'
+                                    ? renderDeptSubsection('Música', musicClasses)
+                                    : renderDeptSubsection('Artes', artesClasses))}
                         </div>
                     `}
                 </div>
@@ -275,6 +335,13 @@ export function renderDashboard(container, navigateTo, options = {}) {
         renderDashboard(container, navigateTo);
     });
 
+    container.querySelectorAll('[data-cls-dept]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            classesDeptFilter = btn.dataset.clsDept || 'ALL';
+            renderDashboard(container, navigateTo);
+        });
+    });
+
     container.querySelector('#dash-new-loan')?.addEventListener('click', () => {
         openLoanModal(null, () => renderDashboard(container, navigateTo));
     });
@@ -286,7 +353,7 @@ export function renderDashboard(container, navigateTo, options = {}) {
             await store.upsertRecord('v2_loans', 'loans', {
                 ...loan,
                 status: 'devolvido',
-                resp_sec_in: store.state.sessionUser?.nome || 'Secretaria',
+                resp_sec_in: store.getLoggedUserName(),
                 date_in: new Date().toISOString(),
                 updated_at: new Date().toISOString()
             });

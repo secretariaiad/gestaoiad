@@ -17,6 +17,7 @@ import { buildConvocationEmailLinks, getOrganMeta, resolveOrganRecipients } from
 import { escapeHTML, formatDateBR, generateId, getLocalISODate, normalizeStr, showToast } from '../utils/dom.js';
 
 let lastAutoHeadName = '';
+let lastAutoSecretaryName = '';
 let seededOrganKey = '';
 let attendanceDirty = false;
 let lastAutoStudents = [];
@@ -29,9 +30,12 @@ function getOrganSelectionKey(organIds = draft.organ_ids) {
 
 function createEmptyMeeting() {
     lastAutoHeadName = '';
+    lastAutoSecretaryName = '';
     seededOrganKey = '';
     attendanceDirty = false;
     lastAutoStudents = [];
+    const secName = store.state.sessionUser ? store.getLoggedUserName() : '';
+    lastAutoSecretaryName = secName;
     return {
         id: '',
         stage: 'convocacao',
@@ -49,10 +53,19 @@ function createEmptyMeeting() {
         deliberations: '',
         attendance: [],
         students: [],
-        secretary_name: store.state.sessionUser?.nome || 'Secretário(a)',
+        secretary_name: secName,
         booking_id: '',
         status: 'rascunho'
     };
+}
+
+function ensureDraftSecretaryName() {
+    const cur = String(draft.secretary_name || '').trim();
+    if (!cur || cur === 'Secretário(a)' || (!draft.id && cur === lastAutoSecretaryName)) {
+        const nextSec = store.getLoggedUserName();
+        draft.secretary_name = nextSec;
+        lastAutoSecretaryName = nextSec;
+    }
 }
 
 export function applyPreselectedOrgan(organId) {
@@ -77,6 +90,7 @@ export function renderMeetings(container, options = {}) {
         applyPreselectedOrgan(options.preselectOrganId);
         options.preselectOrganId = null;
     }
+    ensureDraftSecretaryName();
     const s = store.state;
     const savedList = (s.meetings || [])
         .filter(m => m.status !== 'arquivada')
@@ -157,6 +171,7 @@ export function renderMeetings(container, options = {}) {
                 draft = structuredClone(found);
                 activeStage = found.stage || 'convocacao';
                 lastAutoHeadName = '';
+                lastAutoSecretaryName = '';
                 seededOrganKey = getOrganSelectionKey(draft.organ_ids);
                 attendanceDirty = Boolean(draft.attendance && draft.attendance.length > 0);
                 lastAutoStudents = [];
@@ -515,13 +530,13 @@ function renderConvocacaoStage(target, onRefresh) {
             end_time: draft.end_time || '16:00',
             title: draft.title || getOrgansLabel(draft.organ_ids),
             description: `Reunião convocada por ${draft.convoker_name || 'Coordenação/Chefia'}`,
-            requester_name: draft.convoker_name || store.state.sessionUser?.nome || 'Secretaria',
+            requester_name: draft.convoker_name || store.getLoggedUserName(),
             requester_email: store.state.sessionUser?.email || '',
             organ_id: draft.organ_ids[0] || '',
             event_category: 'reuniao_orgao',
             status: 'confirmado',
             google_calendar_key: 'secretaria_iad',
-            approved_by: store.state.sessionUser?.nome || 'Secretaria',
+            approved_by: store.getLoggedUserName(),
             created_at: new Date().toISOString(),
             updated_at: new Date().toISOString()
         };
@@ -547,6 +562,7 @@ function renderConvocacaoStage(target, onRefresh) {
 }
 
 function renderAtaStage(target, onRefresh) {
+    ensureDraftSecretaryName();
     const titleStr = buildAtaTitle();
     const openingText = buildAtaOpening();
     const pautasText = buildAtaPautasText();
@@ -572,10 +588,6 @@ function renderAtaStage(target, onRefresh) {
                     <div class="form-group">
                         <label>Horário de Encerramento (para o texto da ata)</label>
                         <input type="time" id="ata-end-time" class="input" value="${escapeHTML(draft.end_time || '16:00')}">
-                    </div>
-                    <div class="form-group">
-                        <label>Secretário(a) / Redator(a) da Ata</label>
-                        <input type="text" id="ata-secretary" class="input" value="${escapeHTML(draft.secretary_name || '')}" placeholder="Nome completo de quem lavra a ata">
                     </div>
                 </div>
 
@@ -629,11 +641,6 @@ function renderAtaStage(target, onRefresh) {
         target.querySelector('#ata-block-closing').value = buildAtaClosing();
     });
 
-    target.querySelector('#ata-secretary')?.addEventListener('input', (e) => {
-        draft.secretary_name = e.target.value;
-        target.querySelector('#ata-block-closing').value = buildAtaClosing();
-    });
-
     target.querySelector('#ata-block-delib')?.addEventListener('input', (e) => {
         draft.deliberations = e.target.value;
     });
@@ -679,6 +686,7 @@ function renderAtaStage(target, onRefresh) {
     });
 
     target.querySelector('#ata-save-btn')?.addEventListener('click', async () => {
+        ensureDraftSecretaryName();
         draft.stage = 'ata';
         draft.status = 'lavrada';
         draft.title = draft.title || getOrgansLabel(draft.organ_ids);
@@ -870,8 +878,6 @@ function syncCurrentStageInputs(root) {
     } else {
         const endEl = root.querySelector('#ata-end-time');
         if (endEl) draft.end_time = endEl.value;
-        const secEl = root.querySelector('#ata-secretary');
-        if (secEl) draft.secretary_name = secEl.value;
         const delibEl = root.querySelector('#ata-block-delib');
         if (delibEl) draft.deliberations = delibEl.value;
     }
@@ -928,7 +934,8 @@ ${meetingDraft.convoker_role || ''}`;
 
     const dateCardExt = dateToExtendedPT(meetingDraft.meeting_date, { ordinal: false });
     const city = institutional?.city || 'Juiz de Fora';
-    const sec = meetingDraft.secretary_name || 'Secretário(a)';
+    const rawSec = String(meetingDraft.secretary_name || '').trim();
+    const sec = (rawSec && rawSec !== 'Secretário(a)') ? rawSec : store.getLoggedUserName();
     parts.push(`Não havendo mais nada a tratar, eu, ${sec}, lavrei a presente ata em ${city}, ${dateCardExt}.`);
 
     return { convocacao, ataTitle, ataOpening, ataPautas, ataClosing: parts.join('\n\n') };

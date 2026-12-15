@@ -1,7 +1,7 @@
 /**
  * Hubs Operacionais do Menu Lateral:
- * - Consultas (Salas do IAD, Órgãos & Servidores IAD, E-mails em Lote, Catálogo Telefônico UFJF)
- * - Secretaria (Empréstimos & Termos, Reuniões, Bolsistas Autorizados, Interrupções Prediais, Configurações & Semestres)
+ * - Consultas (Salas do IAD, Catálogo Telefônico UFJF, E-mails em Lote)
+ * - Secretaria (Empréstimos & Termos, Reuniões, Organograma IAD, Servidores, Bolsistas Autorizados, Interrupções Prediais, Configurações & Semestres)
  */
 
 import { store } from '../services/store.js';
@@ -9,6 +9,7 @@ import { renderRoomsAndKeys, renderOrganogramView, renderEmployeesView, renderPh
 import { renderLoans, renderInterruptions } from './operations.js';
 import { renderMeetings } from './meetings.js';
 import { renderSettings } from './settings-ai.js';
+import { renderAcademicCalendar2027 } from './academic-calendar.js';
 import { IAD_DEPARTMENTS } from '../data/iad-organs-seed.js';
 import { escapeHTML, normalizeStr, showToast } from '../utils/dom.js';
 
@@ -16,15 +17,14 @@ let consultasTab = 'salas-chaves';
 let secretariaTab = 'emprestimos';
 
 export function renderConsultasHub(container, options = {}) {
-    if (options.tab) consultasTab = options.tab;
-
     const tabs = [
         { id: 'salas-chaves', label: 'Salas do IAD', icon: 'fa-door-open' },
-        { id: 'orgaos-pessoas', label: 'Organograma IAD', icon: 'fa-sitemap' },
-        { id: 'servidores', label: 'Servidores', icon: 'fa-users' },
-        { id: 'emails', label: 'E-mails em Lote', icon: 'fa-envelopes-bulk' },
-        { id: 'catalogo', label: 'Catálogo Telefônico UFJF', icon: 'fa-address-book' }
+        { id: 'catalogo', label: 'Catálogo Telefônico UFJF', icon: 'fa-address-book' },
+        { id: 'emails', label: 'E-mails em Lote', icon: 'fa-envelopes-bulk' }
     ];
+    const validTabs = new Set(tabs.map(t => t.id));
+    if (options.tab) consultasTab = options.tab;
+    if (!validTabs.has(consultasTab)) consultasTab = 'salas-chaves';
 
     container.innerHTML = `
         <div class="hub-tabs-bar mb-lg">
@@ -46,8 +46,6 @@ export function renderConsultasHub(container, options = {}) {
 
     const body = container.querySelector('#consultas-hub-body');
     if (consultasTab === 'salas-chaves') renderRoomsAndKeys(body);
-    else if (consultasTab === 'orgaos-pessoas') renderOrganogramView(body, { onNavigate: options.onNavigate });
-    else if (consultasTab === 'servidores') renderEmployeesView(body);
     else if (consultasTab === 'emails') renderBatchEmailsView(body);
     else renderPhoneCatalog(body);
 }
@@ -156,23 +154,43 @@ function renderBatchEmailsView(container) {
 }
 
 export function renderSecretariaHub(container, options = {}) {
-    if (options.tab) secretariaTab = options.tab;
-
     const tabs = [
-        { id: 'emprestimos', label: 'Empréstimos & Termos', icon: 'fa-handshake' },
-        { id: 'reunioes', label: 'Reuniões: Convocações → Atas', icon: 'fa-file-signature' },
-        { id: 'bolsistas', label: 'Bolsistas Autorizados', icon: 'fa-key' },
-        { id: 'interrupcoes', label: 'Interrupções Prediais', icon: 'fa-bolt' },
-        { id: 'configuracoes', label: 'Configurações & Semestres', icon: 'fa-sliders' }
+        { id: 'emprestimos', label: 'Empréstimos & Termos', icon: 'fa-handshake', desc: 'Materiais e termos de uso', accent: 'orange' },
+        { id: 'reunioes', label: 'Reuniões: Convocações → Atas', icon: 'fa-file-signature', desc: 'Convocações, pautas e atas', accent: 'amber' },
+        { id: 'calendario-2027', label: 'Calendário Acadêmico 2027', icon: 'fa-calendar-days', desc: 'Datas letivas, feriados e prazos', accent: 'terracotta' },
+        { id: 'orgaos-pessoas', label: 'Organograma IAD', icon: 'fa-sitemap', desc: 'Conselho, direção e colegiados', accent: 'info' },
+        { id: 'servidores', label: 'Servidores', icon: 'fa-users', desc: 'Docentes, TAEs e lotações', accent: 'success' },
+        { id: 'bolsistas', label: 'Bolsistas Autorizados', icon: 'fa-user-graduate', desc: 'Permissões e cadastros', accent: 'purple' },
+        { id: 'interrupcoes', label: 'Interrupções Prediais', icon: 'fa-bolt', desc: 'Energia, água e rede', accent: 'danger' },
+        { id: 'configuracoes', label: 'Configurações & Semestres', icon: 'fa-sliders', desc: 'Parâmetros e integrações', accent: 'neutral' }
     ];
+    const validTabs = new Set(tabs.map(t => t.id));
+    if (options.tab) secretariaTab = options.tab;
+    if (!validTabs.has(secretariaTab)) secretariaTab = 'emprestimos';
 
     container.innerHTML = `
-        <div class="hub-tabs-bar mb-lg">
-            ${tabs.map(t => `
-                <button type="button" class="tab-pill ${secretariaTab === t.id ? 'active' : ''}" data-sec-tab="${t.id}">
-                    <i class="fa-solid ${t.icon}"></i> ${escapeHTML(t.label)}
-                </button>
-            `).join('')}
+        <div class="secretaria-tools-panel mb-lg">
+            <div class="secretaria-tools-head">
+                <span class="secretaria-tools-eyebrow"><i class="fa-solid fa-toolbox"></i> Ferramentas da Secretaria</span>
+                <span class="text-xs text-muted">${tabs.length} módulos disponíveis</span>
+            </div>
+            <div class="secretaria-tools-grid" role="tablist" aria-label="Ferramentas da Secretaria">
+                ${tabs.map(t => `
+                    <button type="button"
+                        class="secretaria-tool-btn ${secretariaTab === t.id ? 'active' : ''}"
+                        data-sec-tab="${t.id}"
+                        role="tab"
+                        aria-selected="${secretariaTab === t.id ? 'true' : 'false'}">
+                        <span class="secretaria-tool-icon sec-accent-${t.accent}">
+                            <i class="fa-solid ${t.icon}"></i>
+                        </span>
+                        <span class="secretaria-tool-text">
+                            <span class="secretaria-tool-label">${escapeHTML(t.label)}</span>
+                            <span class="secretaria-tool-desc">${escapeHTML(t.desc)}</span>
+                        </span>
+                    </button>
+                `).join('')}
+            </div>
         </div>
         <div id="secretaria-hub-body"></div>
     `;
@@ -187,6 +205,9 @@ export function renderSecretariaHub(container, options = {}) {
     const body = container.querySelector('#secretaria-hub-body');
     if (secretariaTab === 'emprestimos') renderLoans(body, options);
     else if (secretariaTab === 'reunioes') renderMeetings(body, options);
+    else if (secretariaTab === 'calendario-2027') renderAcademicCalendar2027(body);
+    else if (secretariaTab === 'orgaos-pessoas') renderOrganogramView(body, { onNavigate: options.onNavigate });
+    else if (secretariaTab === 'servidores') renderEmployeesView(body);
     else if (secretariaTab === 'bolsistas') renderScholars(body);
     else if (secretariaTab === 'interrupcoes') renderInterruptions(body);
     else renderSettings(body);

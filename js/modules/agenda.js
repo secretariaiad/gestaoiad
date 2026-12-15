@@ -673,7 +673,7 @@ function renderReservasTab(target, onRefresh) {
             await store.upsertRecord('v2_bookings', 'bookings', {
                 ...b,
                 status: 'confirmado',
-                approved_by: s.sessionUser?.nome || 'Secretaria',
+                approved_by: store.getLoggedUserName(),
                 updated_at: new Date().toISOString()
             });
             await triggerGoogleCalendarSync({ action: 'upsert', id: b.id, type: 'booking' }, s.settings);
@@ -1278,7 +1278,7 @@ function openClassExceptionModal(cls, onSaved = () => {}) {
             exception_date: modalRoot.querySelector('#exc-date').value,
             reason: modalRoot.querySelector('#exc-reason').value.trim(),
             status: 'liberada',
-            created_by: store.state.sessionUser?.nome || 'Secretaria',
+            created_by: store.getLoggedUserName(),
             created_at: new Date().toISOString()
         };
         await store.upsertRecord('v2_class_exceptions', 'classExceptions', exc);

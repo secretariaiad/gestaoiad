@@ -69,6 +69,53 @@ export function mapLegacyEmployeeToV2(emp = {}) {
     };
 }
 
+function normalizeLegacyContractDate(rawDate) {
+    const clean = String(rawDate || '').trim();
+    if (!clean) return null;
+    const isoMatch = clean.match(/^(\d{4}-\d{2}-\d{2})/);
+    if (isoMatch) return isoMatch[1];
+    const brMatch = clean.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if (brMatch) return `${brMatch[3]}-${brMatch[2].padStart(2, '0')}-${brMatch[1].padStart(2, '0')}`;
+    return null;
+}
+
+function normalizeLegacyContractType(rawType) {
+    const up = String(rawType || '').trim().toUpperCase();
+    if (up === 'F' || up.startsWith('FISC')) return 'F';
+    if (up === 'G' || up.startsWith('GEST')) return 'G';
+    if (up === 'S' || up.startsWith('SERV')) return 'S';
+    return 'F';
+}
+
+function normalizeContractNumber(rawNumber) {
+    return normalizeStr(rawNumber).replace(/\s+/g, '');
+}
+
+/**
+ * Converte um registro da tabela v1 `public.contracts` para o formato de `v2_contracts`.
+ */
+export function mapLegacyContractToV2(c = {}) {
+    const rawId = c?.id != null ? String(c.id).trim() : '';
+    const id = rawId ? (rawId.startsWith('leg-ct-') ? rawId : `leg-ct-${rawId}`) : generateId('leg-ct');
+    const nowISO = new Date().toISOString();
+
+    return {
+        id,
+        company: String(c?.company || c?.empresa || '').trim(),
+        email: String(c?.email || '').trim().toLowerCase(),
+        number: String(c?.number || c?.numero || '').trim(),
+        validity_date: normalizeLegacyContractDate(c?.validity_date || c?.validity),
+        type: normalizeLegacyContractType(c?.type),
+        responsible: String(c?.responsible || '').trim(),
+        alternate: String(c?.alternate || '').trim(),
+        process_sei: String(c?.process_sei || c?.process || '').trim(),
+        notes: String(c?.notes || '').trim(),
+        active: c?.active !== false,
+        created_at: c?.created_at || nowISO,
+        updated_at: c?.updated_at || nowISO
+    };
+}
+
 function readLocal(key, fallback) {
     try {
         const raw = localStorage.getItem(LOCAL_PREFIX + key);
@@ -103,6 +150,7 @@ export const store = {
         inventory: [],
         inventoryLogs: [],
         contracts: [],
+        contractsFromLegacy: false,
         internships: [],
         scholars: [],
         interruptions: [],
@@ -121,6 +169,12 @@ export const store = {
 
     isDemoSession() {
         return Boolean(this.state.sessionUser?.is_demo);
+    },
+
+    getLoggedUserName() {
+        const u = this.state.sessionUser;
+        const candidate = [u?.nome, u?.name, u?.email].find(v => typeof v === 'string' && v.trim());
+        return String(candidate || 'Secretaria').trim();
     },
 
     subscribe(fn) {
@@ -205,6 +259,7 @@ export const store = {
             this._hydrateCollection('inventory', null, []);
             this._hydrateCollection('inventoryLogs', null, []);
             this._hydrateCollection('contracts', null, []);
+            this.state.contractsFromLegacy = false;
             this._hydrateCollection('internships', null, []);
             this._hydrateCollection('scholars', null, []);
             this._hydrateCollection('interruptions', null, []);
@@ -252,6 +307,14 @@ export const store = {
         this._hydrateCollection('inventory', invRes, []);
         this._hydrateCollection('inventoryLogs', invLogsRes, []);
         this._hydrateCollection('contracts', contractsRes, []);
+        this.state.contractsFromLegacy = false;
+        if (!contractsRes?.error && Array.isArray(contractsRes?.data) && contractsRes.data.length === 0) {
+            const legacyContracts = (await this.fetchLegacyContracts()).filter(c => c.active !== false);
+            if (legacyContracts.length > 0) {
+                this.state.contracts = legacyContracts;
+                this.state.contractsFromLegacy = true;
+            }
+        }
         this._hydrateCollection('internships', internRes, []);
         this._hydrateCollection('scholars', scholarsRes, []);
         this._hydrateCollection('interruptions', interrRes, []);
@@ -432,6 +495,121 @@ export const store = {
         this.state.employees = merged;
         this.state.employeesFromLegacy = false;
         writeLocal('employees', merged);
+        this.notify();
+
+        return { success: true, imported: toInsert.length, total: merged.length };
+    },
+
+    /**
+     * Consulta read-only em `public.contracts` (v1) sem ativar Preview Mode em erro.
+     */
+    async fetchLegacyContracts() {
+        try {
+            const res = await supabaseClient.select('contracts', 'select=*');
+            if (res?.error || !Array.isArray(res?.data)) return [];
+            return res.data
+                .map(mapLegacyContractToV2)
+                .filter(c => c.company)
+                .sort((a, b) => {
+                    if (a.validity_date && b.validity_date) return a.validity_date.localeCompare(b.validity_date);
+                    if (a.validity_date) return -1;
+                    if (b.validity_date) return 1;
+                    return a.company.localeCompare(b.company, 'pt-BR');
+                });
+        } catch {
+            return [];
+        }
+    },
+
+    /**
+     * Sincroniza contratos da tabela v1 `contracts` (read-only) para `v2_contracts`
+     * sem duplicar por id, número normalizado ou empresa normalizada.
+     */
+    async importLegacyContractsToV2() {
+        const legacyContracts = await this.fetchLegacyContracts();
+        if (legacyContracts.length === 0) {
+            return { success: false, imported: 0, message: 'Nenhum contrato encontrado no sistema atual (contracts).' };
+        }
+
+        let existingV2 = [];
+        if (!supabaseClient.previewMode && !this.isDemoSession()) {
+            const v2Res = await supabaseClient.select('v2_contracts', 'select=*');
+            if (v2Res?.error) {
+                if (!v2Res.error.missingTable) {
+                    return {
+                        success: false,
+                        imported: 0,
+                        error: v2Res.error,
+                        message: v2Res.error.message || 'Falha ao consultar contratos existentes em v2_contracts.'
+                    };
+                }
+                existingV2 = this.state.contractsFromLegacy
+                    ? []
+                    : (Array.isArray(this.state.contracts) ? [...this.state.contracts] : []);
+            } else if (Array.isArray(v2Res?.data)) {
+                existingV2 = v2Res.data;
+            }
+        } else {
+            existingV2 = this.state.contractsFromLegacy
+                ? []
+                : (Array.isArray(this.state.contracts) ? [...this.state.contracts] : []);
+        }
+
+        const seenIds = new Set();
+        const seenNumbers = new Set();
+        const seenCompaniesNoNumber = new Set();
+        const seenAllCompanies = new Set();
+        for (const ct of existingV2) {
+            const id = String(ct?.id || '').trim();
+            const num = normalizeContractNumber(ct?.number || '');
+            const comp = normalizeStr(ct?.company || '');
+            if (id) seenIds.add(id);
+            if (num) seenNumbers.add(num);
+            if (comp) {
+                seenAllCompanies.add(comp);
+                if (!num) seenCompaniesNoNumber.add(comp);
+            }
+        }
+
+        const nowISO = new Date().toISOString();
+        const toInsert = [];
+        for (const leg of legacyContracts) {
+            if (!leg.company || leg.active === false) continue;
+            const id = String(leg.id || '').trim();
+            const num = normalizeContractNumber(leg.number || '');
+            const comp = normalizeStr(leg.company);
+            const isDupByCompany = comp && (!num ? seenAllCompanies.has(comp) : seenCompaniesNoNumber.has(comp));
+            if ((id && seenIds.has(id)) || (num && seenNumbers.has(num)) || isDupByCompany) {
+                continue;
+            }
+            if (id) seenIds.add(id);
+            if (num) seenNumbers.add(num);
+            if (comp) {
+                seenAllCompanies.add(comp);
+                if (!num) seenCompaniesNoNumber.add(comp);
+            }
+            toInsert.push({ ...leg, updated_at: nowISO });
+        }
+
+        if (toInsert.length > 0 && !supabaseClient.previewMode && !this.isDemoSession()) {
+            const { error } = await supabaseClient.upsert('v2_contracts', toInsert, 'id');
+            if (error && !error.missingTable) {
+                return { success: false, imported: 0, error, message: error.message || 'Falha ao salvar contratos em v2_contracts.' };
+            }
+        }
+
+        const merged = [...existingV2, ...toInsert]
+            .filter(c => c && c.company && c.active !== false)
+            .sort((a, b) => {
+                if (a.validity_date && b.validity_date) return String(a.validity_date).localeCompare(String(b.validity_date));
+                if (a.validity_date) return -1;
+                if (b.validity_date) return 1;
+                return String(a.company).localeCompare(String(b.company), 'pt-BR');
+            });
+
+        this.state.contracts = merged;
+        this.state.contractsFromLegacy = false;
+        writeLocal('contracts', merged);
         this.notify();
 
         return { success: true, imported: toInsert.length, total: merged.length };

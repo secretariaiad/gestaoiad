@@ -120,7 +120,7 @@ function renderModBookings(target, list, onRefresh) {
             await store.upsertRecord('v2_bookings', 'bookings', {
                 ...b,
                 status: 'confirmado',
-                approved_by: store.state.sessionUser?.nome || 'Secretaria',
+                approved_by: store.getLoggedUserName(),
                 updated_at: new Date().toISOString()
             });
             await triggerGoogleCalendarSync({ action: 'upsert', id: b.id, type: 'booking' }, store.state.settings);
@@ -186,7 +186,7 @@ function renderModTriage(target, list, onRefresh) {
                 ...r,
                 number: num,
                 status: 'pendente',
-                responsible_sec: store.state.sessionUser?.nome || 'Secretaria',
+                responsible_sec: store.getLoggedUserName(),
                 updated_at: new Date().toISOString()
             });
             await store.logAudit('MOD_ACCEPT_REQ', `Chamado movido para fila PROINFRA (${r.sector})`, 'v2_requisitions', id);
@@ -247,7 +247,7 @@ function renderModPreLoans(target, list, onRefresh) {
             await store.upsertRecord('v2_loans', 'loans', {
                 ...l,
                 status: 'ativo',
-                resp_sec_out: store.state.sessionUser?.nome || 'Secretaria',
+                resp_sec_out: store.getLoggedUserName(),
                 date_out: new Date().toISOString(),
                 updated_at: new Date().toISOString()
             });

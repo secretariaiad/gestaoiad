@@ -11,7 +11,7 @@ import { PHONE_CATALOG_SEED } from '../js/data/phone-catalog-seed.js';
 import { PERIOD_TIMES, SHIFT_SHORTCUTS } from '../js/data/default-settings-seed.js';
 import { authService, createDemoUser, generateTemporaryPassword, hashSenhaSHA256, isLocalDemoEnabled, isSecretariaAdmin } from '../js/services/auth-service.js';
 import { supabaseClient } from '../js/services/supabase-client.js';
-import { store, mapLegacyEmployeeToV2 } from '../js/services/store.js';
+import { store, mapLegacyEmployeeToV2, mapLegacyContractToV2 } from '../js/services/store.js';
 import {
     UNIFIED_GOOGLE_CALENDAR,
     buildICSContent,
@@ -38,6 +38,7 @@ import { parseCSVGrade } from '../js/modules/agenda.js';
 import { parseSigaRequisitionText, openLoanModal } from '../js/modules/operations.js';
 import { getAllowedRoutesSet, getDefaultRoute, getMobileBottomNavItems, getVisibleNavGroups } from '../js/app.js';
 import { computeLandingLiveSummary, getCurrentShiftInfo, renderLanding } from '../js/modules/landing.js';
+import { classifyClassDepartmentGroup } from '../js/modules/dashboard.js';
 import { canDeleteModUser, isSelfUser } from '../js/modules/moderation.js';
 import { buildCleanSEIHtml } from '../js/services/docx-export.js';
 import { dateToExtendedPT, numberToTextPT, timeToExtendedPT } from '../js/utils/date-extended.js';
@@ -49,6 +50,7 @@ import {
     serializeMuralNote
 } from '../js/utils/mural-notes.js';
 import { escapeHTML, normalizeStr } from '../js/utils/dom.js';
+import { ACADEMIC_CALENDAR_2027, filterAcademicCalendarItems } from '../js/data/academic-calendar-2027.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -1199,7 +1201,7 @@ await test('35. Painel de Gestão: substituição do atalho de Termo por + Novo 
     assert.match(opsSrc, /export function openLoanTermModal/);
 });
 
-await test('36. Consultas: separação entre Organograma IAD e Servidores + rotas diretas', () => {
+await test('36. Consultas enxuta (3 abas) + Organograma IAD e Servidores movidos para Secretaria', () => {
     assert.equal(typeof renderOrganogramView, 'function');
     assert.equal(typeof renderEmployeesView, 'function');
 
@@ -1207,13 +1209,26 @@ await test('36. Consultas: separação entre Organograma IAD e Servidores + rota
     const appSrc = fs.readFileSync(path.join(ROOT, 'js', 'app.js'), 'utf8');
     const acadSrc = fs.readFileSync(path.join(ROOT, 'js', 'modules', 'academic-people.js'), 'utf8');
 
-    assert.match(hubsSrc, /id:\s*'orgaos-pessoas',\s*label:\s*'Organograma IAD'/);
-    assert.match(hubsSrc, /id:\s*'servidores',\s*label:\s*'Servidores'/);
-    assert.match(hubsSrc, /renderOrganogramView/);
-    assert.match(hubsSrc, /renderEmployeesView/);
+    const consultasBody = hubsSrc.slice(hubsSrc.indexOf('export function renderConsultasHub'), hubsSrc.indexOf('function renderBatchEmailsView'));
+    assert.match(consultasBody, /id:\s*'salas-chaves',\s*label:\s*'Salas do IAD'/);
+    assert.match(consultasBody, /id:\s*'catalogo',\s*label:\s*'Catálogo Telefônico UFJF'/);
+    assert.match(consultasBody, /id:\s*'emails',\s*label:\s*'E-mails em Lote'/);
+    assert.equal(consultasBody.includes('orgaos-pessoas'), false);
+    assert.equal(consultasBody.includes('servidores'), false);
+    assert.match(consultasBody, /consultasTab\s*=\s*'salas-chaves'/);
 
-    assert.match(appSrc, /servidores:\s*'consultas'/);
-    assert.match(appSrc, /case\s*'servidores':/);
+    const secretariaBody = hubsSrc.slice(hubsSrc.indexOf('export function renderSecretariaHub'));
+    assert.match(secretariaBody, /id:\s*'orgaos-pessoas',\s*label:\s*'Organograma IAD'/);
+    assert.match(secretariaBody, /id:\s*'servidores',\s*label:\s*'Servidores'/);
+    assert.match(secretariaBody, /renderOrganogramView\s*\(\s*body,\s*\{\s*onNavigate:\s*options\.onNavigate\s*\}\s*\)/);
+    assert.match(secretariaBody, /renderEmployeesView/);
+
+    assert.match(appSrc, /'orgaos-pessoas':\s*'secretaria'/);
+    assert.match(appSrc, /servidores:\s*'secretaria'/);
+    assert.match(appSrc, /case\s*'orgaos-pessoas':\s*renderSecretariaHub/);
+    assert.match(appSrc, /case\s*'servidores':\s*renderSecretariaHub/);
+    assert.match(appSrc, /label:\s*'Organograma IAD',\s*group:\s*'Secretaria'/);
+    assert.match(appSrc, /label:\s*'Servidores',\s*group:\s*'Secretaria'/);
 
     assert.match(acadSrc, /btn-sync-legacy-emp/);
     assert.match(acadSrc, /employeesFromLegacy/);
@@ -1278,6 +1293,258 @@ await test('37. Moderação: RPC POST-only v2_resetar_senha_usuario, generateTem
         globalThis.fetch = origFetch;
         supabaseClient.setPreviewMode(origPreview);
     }
+});
+
+await test('38. Remoção de "Responsável da Secretaria" dos modais e autopreenchimento via store.getLoggedUserName()', () => {
+    const origUser = store.state.sessionUser;
+    try {
+        store.state.sessionUser = null;
+        assert.equal(store.getLoggedUserName(), 'Secretaria');
+
+        store.state.sessionUser = { nome: '   ', email: 'felipe@ufjf.br' };
+        assert.equal(store.getLoggedUserName(), 'felipe@ufjf.br');
+
+        store.state.sessionUser = { name: 'Ana Maria', email: 'ana@ufjf.br' };
+        assert.equal(store.getLoggedUserName(), 'Ana Maria');
+
+        store.state.sessionUser = { nome: 'Felipe Silva', name: 'Outro', email: 'felipe@ufjf.br' };
+        assert.equal(store.getLoggedUserName(), 'Felipe Silva');
+
+        const opsSrc = fs.readFileSync(path.join(ROOT, 'js', 'modules', 'operations.js'), 'utf8');
+        const meetSrc = fs.readFileSync(path.join(ROOT, 'js', 'modules', 'meetings.js'), 'utf8');
+        const modSrc = fs.readFileSync(path.join(ROOT, 'js', 'modules', 'moderation.js'), 'utf8');
+        const agendaSrc = fs.readFileSync(path.join(ROOT, 'js', 'modules', 'agenda.js'), 'utf8');
+
+        assert.equal(opsSrc.includes('id="ln-sec"'), false, '#ln-sec não deve existir em openLoanModal');
+        assert.equal(opsSrc.includes('id="lt-sec"'), false, '#lt-sec não deve existir em openLoanTermModal');
+        assert.equal(meetSrc.includes('id="ata-secretary"'), false, '#ata-secretary não deve existir em renderAtaStage');
+
+        assert.match(opsSrc, /resp_sec_out:\s*existing\?\.resp_sec_out\s*\|\|\s*store\.getLoggedUserName\(\)/);
+        assert.match(opsSrc, /prefillLoan\?\.resp_sec_out\s*\|\|\s*store\.getLoggedUserName\(\)/);
+        assert.match(opsSrc, /responsible_sec:\s*existing\?\.responsible_sec\s*\|\|\s*store\.getLoggedUserName\(\)/);
+        assert.equal(modSrc.includes("sessionUser?.nome || 'Secretaria'"), false);
+        assert.equal(agendaSrc.includes("sessionUser?.nome || 'Secretaria'"), false);
+        assert.match(meetSrc, /lastAutoSecretaryName/);
+
+        const textsEmpty = buildMeetingTexts({
+            organ_ids: ['dept-musica'],
+            meeting_date: '2026-09-23',
+            start_time: '14:00',
+            end_time: '16:00',
+            secretary_name: ''
+        }, IAD_ORGANS_SEED, { city: 'Juiz de Fora' });
+        assert.match(textsEmpty.ataClosing, /eu, Felipe Silva, lavrei a presente ata/);
+
+        const textsPlaceholder = buildMeetingTexts({
+            organ_ids: ['dept-musica'],
+            meeting_date: '2026-09-23',
+            start_time: '14:00',
+            end_time: '16:00',
+            secretary_name: 'Secretário(a)'
+        }, IAD_ORGANS_SEED, { city: 'Juiz de Fora' });
+        assert.match(textsPlaceholder.ataClosing, /eu, Felipe Silva, lavrei a presente ata/);
+    } finally {
+        store.state.sessionUser = origUser;
+    }
+});
+
+await test('39. Painel de Gestão: classifyClassDepartmentGroup e distinção visual entre Música e Artes', () => {
+    assert.equal(classifyClassDepartmentGroup({ department: 'Departamento de Música' }), 'Música');
+    assert.equal(classifyClassDepartmentGroup({ department: 'DMU' }), 'Música');
+    assert.equal(classifyClassDepartmentGroup({ course: 'Licenciatura em Música' }), 'Música');
+    assert.equal(classifyClassDepartmentGroup({ department: '', room_code: 'E05' }), 'Música');
+    assert.equal(classifyClassDepartmentGroup({ department: '  ', room_code: 'e12' }), 'Música');
+
+    assert.equal(classifyClassDepartmentGroup({ department: 'Departamento de Artes e Design', room_code: 'E05' }), 'Artes');
+    assert.equal(classifyClassDepartmentGroup({ department: 'Departamento de Artes Visuais' }), 'Artes');
+    assert.equal(classifyClassDepartmentGroup({ department: 'Artes' }), 'Artes');
+    assert.equal(classifyClassDepartmentGroup({ department: '', room_code: 'A01' }), 'Artes');
+    assert.equal(classifyClassDepartmentGroup(null), 'Artes');
+
+    const dashSrc = fs.readFileSync(path.join(ROOT, 'js', 'modules', 'dashboard.js'), 'utf8');
+    const cssSrc = fs.readFileSync(path.join(ROOT, 'css', 'style.css'), 'utf8');
+
+    assert.match(dashSrc, /id="chk-show-past-classes"/);
+    assert.match(dashSrc, /id="btn-toggle-classes"/);
+    assert.match(dashSrc, /badge-area-musica/);
+    assert.match(dashSrc, /badge-area-artes/);
+    assert.match(dashSrc, /data-cls-dept="ALL"/);
+    assert.match(dashSrc, /data-cls-dept="Música"/);
+    assert.match(dashSrc, /data-cls-dept="Artes"/);
+    assert.match(dashSrc, /classes-dept-musica/);
+    assert.match(dashSrc, /classes-dept-artes/);
+
+    assert.match(cssSrc, /\.classes-dept-musica\s*\{[^}]*#FDB913/i);
+    assert.match(cssSrc, /\.classes-dept-artes\s*\{[^}]*#F15A22/i);
+});
+
+await test('40. Contratos: mapLegacyContractToV2, fetchLegacyContracts read-only, loadAllAdminData e importLegacyContractsToV2', async () => {
+    const ctIso = mapLegacyContractToV2({
+        id: 15,
+        company: '  Empresa Limpeza Alfa ',
+        email: '  Contato@Alfa.com.br ',
+        number: ' 012/2025 ',
+        validity: '2026-11-30T12:00:00Z',
+        type: 'G',
+        responsible: 'João',
+        alternate: 'Maria',
+        process: '23071.011690/2023-99',
+        notes: 'Contrato mensal'
+    });
+    assert.equal(ctIso.id, 'leg-ct-15');
+    assert.equal(ctIso.company, 'Empresa Limpeza Alfa');
+    assert.equal(ctIso.email, 'contato@alfa.com.br');
+    assert.equal(ctIso.number, '012/2025');
+    assert.equal(ctIso.validity_date, '2026-11-30');
+    assert.equal(ctIso.type, 'G');
+    assert.equal(ctIso.process_sei, '23071.011690/2023-99');
+    assert.equal(ctIso.active, true);
+
+    assert.equal(mapLegacyContractToV2({ id: 'leg-ct-99', company: 'B', validity: '25/12/2026', type: 'S' }).validity_date, '2026-12-25');
+    assert.equal(mapLegacyContractToV2({ id: 'leg-ct-99', company: 'B', validity: '5/1/2027', type: 'S' }).validity_date, '2027-01-05');
+    assert.equal(mapLegacyContractToV2({ id: 'leg-ct-99', company: 'B', validity: '25/12/2026', type: 'S' }).id, 'leg-ct-99');
+    assert.equal(mapLegacyContractToV2({ id: 2, company: 'C', validity: 'invalida', type: 'X' }).validity_date, null);
+    assert.equal(mapLegacyContractToV2({ id: 2, company: 'C', validity: 'invalida', type: 'X' }).type, 'F');
+    assert.equal(mapLegacyContractToV2({ id: 3, company: 'D', active: false }).active, false);
+
+    const origFetch = globalThis.fetch;
+    const origPreview = supabaseClient.previewMode;
+    const origContracts = store.state.contracts;
+    const origFromLegacy = store.state.contractsFromLegacy;
+    const origSession = store.state.sessionUser;
+    supabaseClient.setPreviewMode(false);
+    store.state.sessionUser = { id: 'adm', email: 'secretaria@ufjf.br', is_admin: true };
+
+    let contractsFailOnce = true;
+    let v2ContractsFailOnce = false;
+    let v2EmptyOnAdminLoad = false;
+    const calls = [];
+
+    globalThis.fetch = async (url, opts) => {
+        const method = opts?.method || 'GET';
+        calls.push({ url, method, body: opts?.body ? JSON.parse(opts.body) : null });
+
+        if (url.includes('/contracts?')) {
+            if (contractsFailOnce) {
+                contractsFailOnce = false;
+                return new Response(JSON.stringify({ message: 'permission denied' }), { status: 403 });
+            }
+            return new Response(JSON.stringify([
+                { id: 10, company: 'Alfa Serviços', number: '01/2025', validity: '2026-12-10', type: 'F' },
+                { id: 11, company: 'Beta Segurança', number: '02/2025', validity: '15/01/2027', type: 'S' },
+                { id: 12, company: 'Gama Manutenção', number: '03/2025', validity: '2027-02-01', type: 'G' },
+                { id: 13, company: 'Delta Inativo V2', number: '04/2025', validity: '2027-03-01', type: 'F' },
+                { id: 14, company: 'STARK TECNOLOGIA E FACILITIES LTDA', number: '44/2025', validity: null, type: 'F' },
+                { id: 15, company: 'STARK TECNOLOGIA E FACILITIES LTDA', number: '29/2023', validity: '2027-07-01', type: 'F' }
+            ]), { status: 200 });
+        }
+
+        if (url.includes('/v2_contracts?') && method === 'GET') {
+            if (v2EmptyOnAdminLoad) {
+                return new Response(JSON.stringify([]), { status: 200 });
+            }
+            if (v2ContractsFailOnce) {
+                v2ContractsFailOnce = false;
+                return new Response(JSON.stringify({ message: 'internal error' }), { status: 500 });
+            }
+            return new Response(JSON.stringify([
+                { id: 'ct-1', company: 'ALFA SERVICOS', number: '', validity_date: '2026-12-10', type: 'F', active: true },
+                { id: 'ct-2', company: 'Outra Empresa', number: ' 02 / 2025 ', validity_date: '2027-01-15', type: 'S', active: true },
+                { id: 'leg-ct-13', company: 'Delta Inativo V2', number: '04/2025', validity_date: '2027-03-01', type: 'F', active: false }
+            ]), { status: 200 });
+        }
+
+        if (url.includes('/v2_contracts') && method === 'POST') {
+            return new Response(JSON.stringify(opts.body ? JSON.parse(opts.body) : []), { status: 200 });
+        }
+
+        return new Response(JSON.stringify([]), { status: 200 });
+    };
+
+    try {
+        // Erro em contracts (v1) não ativa Preview Mode
+        const errList = await store.fetchLegacyContracts();
+        assert.deepEqual(errList, []);
+        assert.equal(supabaseClient.previewMode, false);
+
+        // Leitura bem-sucedida de contracts (v1)
+        const legList = await store.fetchLegacyContracts();
+        assert.equal(legList.length, 6);
+
+        // Erro 500 ao ler v2_contracts aborta importação sem enviar POST
+        v2ContractsFailOnce = true;
+        const errImp = await store.importLegacyContractsToV2();
+        assert.equal(errImp.success, false);
+        assert.equal(calls.filter(c => c.method === 'POST').length, 0);
+
+        // Importação mescla sem duplicar Alfa (sem número), Beta (02/2025) ou Delta (leg-ct-13 inativo),
+        // e preserva AMBOS os contratos distintos da Stark (44/2025 e 29/2023) + Gama (03/2025)
+        const imp = await store.importLegacyContractsToV2();
+        assert.equal(imp.success, true);
+        assert.equal(imp.imported, 3);
+        const postCalls = calls.filter(c => c.method === 'POST');
+        assert.equal(postCalls.length, 1);
+        assert.match(postCalls[0].url, /\/v2_contracts\?on_conflict=id$/);
+        assert.equal(postCalls[0].body.length, 3);
+        assert.equal(postCalls[0].body.some(c => c.company === 'Gama Manutenção'), true);
+        assert.equal(postCalls[0].body.filter(c => c.company === 'STARK TECNOLOGIA E FACILITIES LTDA').length, 2);
+        assert.equal(store.state.contracts.some(c => c.id === 'leg-ct-13'), false);
+        assert.equal(store.state.contractsFromLegacy, false);
+
+        // loadAllAdminData faz fallback automático para public.contracts quando v2_contracts está vazia
+        v2EmptyOnAdminLoad = true;
+        await store.loadAllAdminData();
+        assert.equal(store.state.contractsFromLegacy, true);
+        assert.equal(store.state.contracts.length, 6);
+    } finally {
+        globalThis.fetch = origFetch;
+        supabaseClient.setPreviewMode(origPreview);
+        store.state.contracts = origContracts;
+        store.state.contractsFromLegacy = origFromLegacy;
+        store.state.sessionUser = origSession;
+    }
+
+    const opsSrc = fs.readFileSync(path.join(ROOT, 'js', 'modules', 'operations.js'), 'utf8');
+    assert.match(opsSrc, /id="btn-sync-legacy-contracts"/);
+    assert.match(opsSrc, /contractsFromLegacy/);
+    assert.match(opsSrc, /Salvar na Base v2/);
+    assert.match(opsSrc, /if\s*\(!syncRes\.success\)/);
+});
+
+await test('41. Calendário Acadêmico 2027 (CONGRAD 396/2026) e grade de ferramentas com ícones na aba Secretaria', () => {
+    assert.equal(ACADEMIC_CALENDAR_2027.year, 2027);
+    assert.match(ACADEMIC_CALENDAR_2027.resolution, /396\/2026/);
+    assert.equal(
+        ACADEMIC_CALENDAR_2027.pdfUrl,
+        'https://www2.ufjf.br/cdara/wp-content/uploads/sites/82/2026/11/resolu%C3%A7%C3%A3o-congrad-1.pdf'
+    );
+    assert.equal(ACADEMIC_CALENDAR_2027.semesters.length, 2);
+    assert.equal(ACADEMIC_CALENDAR_2027.semesters[0].period, '15/03 a 17/07/2027');
+    assert.equal(ACADEMIC_CALENDAR_2027.semesters[0].letivos, 100);
+    assert.equal(ACADEMIC_CALENDAR_2027.semesters[1].period, '16/08 a 18/12/2027');
+    assert.equal(ACADEMIC_CALENDAR_2027.semesters[1].letivos, 100);
+    assert.equal(ACADEMIC_CALENDAR_2027.items.length, 60);
+
+    const marcos = ACADEMIC_CALENDAR_2027.items.filter(i => i.category === 'marco').map(i => i.date);
+    assert.deepEqual(marcos, ['15/03/2027', '17/07/2027', '16/08/2027', '18/12/2027']);
+
+    const feriados = filterAcademicCalendarItems(ACADEMIC_CALENDAR_2027.items, { filter: 'feriados' });
+    assert.ok(feriados.length === 13 && feriados.every(i => i.category === 'feriado'));
+    const sem1 = filterAcademicCalendarItems(ACADEMIC_CALENDAR_2027.items, { filter: 'sem1' });
+    const sem2 = filterAcademicCalendarItems(ACADEMIC_CALENDAR_2027.items, { filter: 'sem2' });
+    assert.equal(sem1.length + sem2.length, 60);
+    const adminItems = filterAcademicCalendarItems(ACADEMIC_CALENDAR_2027.items, { filter: 'admin' });
+    assert.ok(adminItems.length === 22 && adminItems.every(i => i.category === 'admin'));
+    const trancamentos = filterAcademicCalendarItems(ACADEMIC_CALENDAR_2027.items, { search: 'trancamento' });
+    assert.equal(trancamentos.length, 2);
+
+    assert.equal(getAllowedRoutesSet(true).has('calendario-2027'), true);
+
+    const hubsSrc = fs.readFileSync(path.join(ROOT, 'js', 'modules', 'hubs.js'), 'utf8');
+    assert.match(hubsSrc, /secretaria-tools-grid/);
+    assert.match(hubsSrc, /secretaria-tool-btn/);
+    assert.match(hubsSrc, /id:\s*'calendario-2027',\s*label:\s*'Calendário Acadêmico 2027'/);
+    assert.match(hubsSrc, /renderAcademicCalendar2027\(body\)/);
 });
 
 console.log(`\nConcluído: ${passed} suíte(s) executada(s) com 100% de sucesso!`);

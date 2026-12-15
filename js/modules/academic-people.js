@@ -298,7 +298,7 @@ function openScholarModal(existing, onSaved) {
             advisor: modalRoot.querySelector('#sc-adv').value.trim(),
             lab_room: modalRoot.querySelector('#sc-lab').value.trim(),
             expiration_date: modalRoot.querySelector('#sc-exp').value || null,
-            secretary_name: store.state.sessionUser?.nome || 'Secretaria',
+            secretary_name: store.getLoggedUserName(),
             status: existing?.status || 'ativo',
             created_at: existing?.created_at || new Date().toISOString(),
             updated_at: new Date().toISOString()
@@ -1200,7 +1200,7 @@ export function openOrganModal(existing = null, prefillParentId = null, onSaved 
 
         await store.upsertRecord('v2_organs', 'organs', organRecord);
 
-        const editedBy = store.state.sessionUser?.nome || store.state.sessionUser?.email || 'Secretaria';
+        const editedBy = store.getLoggedUserName();
         const nextMeta = buildUpdatedOrganMeta(organRecord.id, store.state.settings, {
             portaria,
             head_name: headName,
