@@ -36,10 +36,9 @@ export function renderAcademicCalendar2027(container) {
 
     container.innerHTML = `
         <div class="view-header">
-            <div>
-                <span class="eyebrow-tag"><i class="fa-solid fa-calendar-days"></i> ${escapeHTML(ACADEMIC_CALENDAR_2027.resolution)} · ${escapeHTML(ACADEMIC_CALENDAR_2027.campus)}</span>
+            <div class="view-title-row">
                 <h1>Calendário Acadêmico 2027</h1>
-                <p class="subtitle">Principais datas letivas, matrículas, feriados, recessos e prazos administrativos de 2027 em formato sucinto.</p>
+                <span class="sem-pill">${escapeHTML(ACADEMIC_CALENDAR_2027.resolution)}</span>
             </div>
             <div class="header-actions">
                 <a href="${escapeHTML(ACADEMIC_CALENDAR_2027.pdfUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary">

@@ -68,9 +68,7 @@ function renderBatchEmailsView(container) {
         container.innerHTML = `
             <div class="view-header">
                 <div>
-                    <span class="eyebrow-tag"><i class="fa-solid fa-envelopes-bulk"></i> Comunicação Institucional</span>
                     <h1>E-mails em Lote (IAD)</h1>
-                    <p class="subtitle">Filtre servidores por categoria ou departamento para copiar destinatários ou abrir rascunho no Gmail.</p>
                 </div>
                 <div class="header-actions">
                     <button type="button" class="btn btn-secondary" id="em-copy-btn"><i class="fa-regular fa-copy"></i> Copiar (${emails.length})</button>

@@ -138,7 +138,7 @@ export function renderLanding(container, { onOpenAgenda, onOpenAuth, onToggleThe
                         </div>
                         <div class="landing-brand-text">
                             <strong>INSTITUTO DE ARTES E DESIGN • IAD • UFJF</strong>
-                            <span>Secretaria Virtual 2.0</span>
+                            <span>Secretaria Virtual</span>
                         </div>
                     </div>
 

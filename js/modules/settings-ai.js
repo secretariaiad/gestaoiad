@@ -19,9 +19,7 @@ export function renderSettings(container) {
     container.innerHTML = `
         <div class="view-header">
             <div>
-                <span class="eyebrow-tag"><i class="fa-solid fa-sliders"></i> Administração Técnica</span>
-                <h1>Configurações da Secretaria v2.0</h1>
-                <p class="subtitle">Dados institucionais (LGPD-safe), semestres letivos, Google Agenda único e Assistente IA.</p>
+                <h1>Configurações</h1>
             </div>
             <div class="header-actions">
                 <button class="btn btn-secondary" id="cfg-backup-json"><i class="fa-solid fa-download"></i> Exportar Backup JSON</button>
@@ -275,9 +273,7 @@ export function renderAIAssistant(container) {
     container.innerHTML = `
         <div class="view-header">
             <div>
-                <span class="eyebrow-tag"><i class="fa-solid fa-wand-magic-sparkles"></i> Inteligência Operacional IAD</span>
                 <h1>Assistente Analítico da Secretaria</h1>
-                <p class="subtitle">Consulte salas vagas, aulas, empréstimos, almoxarifado, contratos, PROINFRA e contatos com resposta instantânea.</p>
             </div>
             <div class="header-actions">
                 <select id="ai-mode-select" class="input" style="width:auto;" title="Modo de Resposta">

@@ -26,9 +26,7 @@ export function renderModeration(container, options = {}) {
     container.innerHTML = `
         <div class="view-header">
             <div>
-                <span class="eyebrow-tag"><i class="fa-solid fa-shield-check"></i> Controle Administrativo</span>
                 <h1>Fila de Moderação Unificada</h1>
-                <p class="subtitle">Analise e aprove solicitações de usuários simples e novos cadastros de acesso.</p>
             </div>
             <div class="header-actions">
                 <button class="btn btn-secondary" id="mod-refresh"><i class="fa-solid fa-rotate"></i> Atualizar Fila</button>

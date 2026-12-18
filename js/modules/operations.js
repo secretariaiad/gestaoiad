@@ -61,9 +61,7 @@ export function renderLoans(container, options = {}) {
     container.innerHTML = `
         <div class="view-header">
             <div>
-                <span class="eyebrow-tag"><i class="fa-solid fa-handshake"></i> Controle de Materiais</span>
                 <h1>Empréstimos de Equipamentos</h1>
-                <p class="subtitle">Registre saídas, devoluções, confirme pré-solicitações e imprima termos oficiais.</p>
             </div>
             <div class="header-actions">
                 <button class="btn btn-secondary" id="btn-loan-term"><i class="fa-solid fa-print"></i> Termo de Empréstimo</button>
@@ -497,9 +495,7 @@ export function renderRequisitions(container) {
     container.innerHTML = `
         <div class="view-header">
             <div>
-                <span class="eyebrow-tag"><i class="fa-solid fa-screwdriver-wrench"></i> Manutenção Predial • 30 Setores</span>
                 <h1>Requisições PROINFRA</h1>
-                <p class="subtitle">Cole um print do SIGA (<code>Ctrl+V</code>) para preencher e cadastrar automaticamente ou gerencie os chamados.</p>
             </div>
             <div class="header-actions">
                 <a href="https://siga.ufjf.br" target="_blank" rel="noopener" class="btn btn-secondary"><i class="fa-solid fa-arrow-up-right-from-square"></i> Abrir SIGA</a>
@@ -917,9 +913,7 @@ export function renderInventory(container) {
     container.innerHTML = `
         <div class="view-header">
             <div>
-                <span class="eyebrow-tag"><i class="fa-solid fa-boxes-stacked"></i> Controle de Estoque IAD</span>
                 <h1>Almoxarifado</h1>
-                <p class="subtitle">Entrada e saída rápida de materiais, controle de destinatário e histórico completo de movimentações.</p>
             </div>
             <div class="header-actions">
                 <button class="btn btn-secondary" id="btn-inv-excel"><i class="fa-solid fa-file-excel"></i> Exportar Excel</button>
@@ -1329,9 +1323,7 @@ export function renderContracts(container) {
     container.innerHTML = `
         <div class="view-header">
             <div>
-                <span class="eyebrow-tag"><i class="fa-solid fa-file-contract"></i> Gestão Contratual</span>
                 <h1>Contratos e Terceirizados</h1>
-                <p class="subtitle">Monitoramento de vigências (alerta automático de 120 dias), fiscais, processos SEI e renovação.</p>
             </div>
             <div class="header-actions">
                 <button type="button" class="btn btn-secondary" id="btn-sync-legacy-contracts"><i class="fa-solid fa-arrows-rotate"></i> Sincronizar do Sistema Atual</button>
@@ -1508,9 +1500,7 @@ export function renderInterruptions(container) {
     container.innerHTML = `
         <div class="view-header">
             <div>
-                <span class="eyebrow-tag"><i class="fa-solid fa-bolt"></i> Registro Predial</span>
                 <h1>Interrupções de Serviços</h1>
-                <p class="subtitle">Monitoramento de quedas de energia, internet, elevador e abastecimento de água no IAD.</p>
             </div>
         </div>
 

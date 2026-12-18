@@ -50,6 +50,7 @@ import {
     serializeMuralNote
 } from '../js/utils/mural-notes.js';
 import { escapeHTML, normalizeStr } from '../js/utils/dom.js';
+import { getUnreadNotifications, markNotificationsRead } from '../js/utils/notifications.js';
 import { ACADEMIC_CALENDAR_2027, filterAcademicCalendarItems } from '../js/data/academic-calendar-2027.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1545,6 +1546,83 @@ await test('41. Calendário Acadêmico 2027 (CONGRAD 396/2026) e grade de ferram
     assert.match(hubsSrc, /secretaria-tool-btn/);
     assert.match(hubsSrc, /id:\s*'calendario-2027',\s*label:\s*'Calendário Acadêmico 2027'/);
     assert.match(hubsSrc, /renderAcademicCalendar2027\(body\)/);
+});
+
+await test('42. Visual mais clean e notificações lidas ocultam o ícone do sino até nova alteração', () => {
+    const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    const dashSrc = fs.readFileSync(path.join(ROOT, 'js', 'modules', 'dashboard.js'), 'utf8');
+    const appSrc = fs.readFileSync(path.join(ROOT, 'js', 'app.js'), 'utf8');
+
+    assert.equal(html.includes('Versão 2.0'), false);
+    assert.equal(html.includes('Secretaria Virtual IAD 2.0'), false);
+    assert.match(html, /id="bell-wrap"[^>]*\bhidden\b/);
+    assert.equal(dashSrc.includes('Visão operacional de hoje'), false);
+
+    // Assinaturas determinísticas em computeNotifications()
+    const origIsAdmin = store.state.isAdmin;
+    const origUser = store.state.sessionUser;
+    const origContracts = store.state.contracts;
+    const origBookings = store.state.bookings;
+    const origReqs = store.state.requisitions;
+    const origLoans = store.state.loans;
+    const origInv = store.state.inventory;
+    const origNotes = store.state.notes;
+    const origPending = store.state.pendingUsers;
+
+    try {
+        store.state.isAdmin = true;
+        store.state.sessionUser = { email: 'admin@ufjf.br' };
+        store.state.pendingUsers = [];
+        store.state.requisitions = [];
+        store.state.loans = [];
+        store.state.inventory = [];
+        store.state.notes = [];
+        store.state.bookings = [{ id: 'bk-1', status: 'pendente' }];
+        const soon = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+        store.state.contracts = [{ id: 'ct-1', company: 'Empresa A', validity_date: soon, active: true }];
+
+        const notifs = store.computeNotifications();
+        assert.ok(notifs.length >= 2);
+        assert.ok(notifs.every(n => typeof n.signature === 'string' && n.signature.length > 0));
+
+        const fakeMap = new Map();
+        const fakeStorage = {
+            getItem: k => fakeMap.get(k) ?? null,
+            setItem: (k, v) => fakeMap.set(k, String(v))
+        };
+        const userA = { email: 'felipe@ufjf.br' };
+        const userB = { email: 'colega@ufjf.br' };
+
+        assert.equal(getUnreadNotifications(notifs, userA, fakeStorage).length, notifs.length);
+        markNotificationsRead(notifs, userA, fakeStorage);
+        assert.deepEqual(getUnreadNotifications(notifs, userA, fakeStorage), []);
+        assert.equal(getUnreadNotifications(notifs, userB, fakeStorage).length, notifs.length);
+
+        // Nova reserva pendente muda a signature e reexibe a notificação para userA
+        store.state.bookings = [
+            { id: 'bk-1', status: 'pendente' },
+            { id: 'bk-2', status: 'pendente' }
+        ];
+        const updatedNotifs = store.computeNotifications();
+        const unreadAfterNew = getUnreadNotifications(updatedNotifs, userA, fakeStorage);
+        assert.equal(unreadAfterNew.length, 1);
+        assert.equal(unreadAfterNew[0].id, 'notif-bookings');
+    } finally {
+        store.state.isAdmin = origIsAdmin;
+        store.state.sessionUser = origUser;
+        store.state.contracts = origContracts;
+        store.state.bookings = origBookings;
+        store.state.requisitions = origReqs;
+        store.state.loans = origLoans;
+        store.state.inventory = origInv;
+        store.state.notes = origNotes;
+        store.state.pendingUsers = origPending;
+    }
+
+    assert.match(appSrc, /getUnreadNotifications/);
+    assert.match(appSrc, /markNotificationsRead/);
+    assert.match(appSrc, /function closeBellPopover/);
+    assert.match(appSrc, /bellWrap\.classList\.toggle\('hidden',\s*unread\.length === 0 && !popoverOpen\)/);
 });
 
 console.log(`\nConcluído: ${passed} suíte(s) executada(s) com 100% de sucesso!`);

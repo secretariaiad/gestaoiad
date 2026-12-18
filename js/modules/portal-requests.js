@@ -35,9 +35,7 @@ export function renderPortalRequests(container, navigateTo, openAuthModal) {
     container.innerHTML = `
         <div class="view-header">
             <div>
-                <span class="eyebrow-tag"><i class="fa-solid fa-user-check"></i> Portal de Serviços IAD</span>
                 <h1>Minhas Solicitações & Pedidos</h1>
-                <p class="subtitle">Acompanhe reservas de sala, chamados de manutenção e pré-empréstimos de equipamentos.</p>
             </div>
             <div class="header-actions">
                 <button class="btn btn-primary" data-nav="agenda"><i class="fa-solid fa-calendar-plus"></i> Solicitar Reserva de Sala</button>

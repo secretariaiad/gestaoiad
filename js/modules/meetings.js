@@ -100,9 +100,7 @@ export function renderMeetings(container, options = {}) {
     container.innerHTML = `
         <div class="view-header">
             <div>
-                <span class="eyebrow-tag"><i class="fa-solid fa-file-signature"></i> Fluxo Oficial IAD / SEI</span>
                 <h1>Reuniões: Convocações & Atas</h1>
-                <p class="subtitle">Padronize convocações de órgãos individuais ou reuniões unificadas e converta em Ata com 1 clique.</p>
             </div>
             <div class="header-actions">
                 <button class="btn btn-secondary" id="meet-new-btn"><i class="fa-solid fa-plus"></i> Nova Reunião</button>

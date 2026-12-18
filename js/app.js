@@ -22,6 +22,7 @@ import { renderInternships } from './modules/academic-people.js';
 import { renderAIAssistant } from './modules/settings-ai.js';
 import { renderConsultasHub, renderSecretariaHub } from './modules/hubs.js';
 import { escapeHTML, normalizeStr, showToast } from './utils/dom.js';
+import { getUnreadNotifications, markNotificationsRead } from './utils/notifications.js';
 
 const THEME_KEY = 'iad_v2_theme';
 const SIDEBAR_GROUPS_KEY = 'iad_v2_nav_groups';
@@ -29,6 +30,7 @@ const SIDEBAR_GROUPS_KEY = 'iad_v2_nav_groups';
 let currentRoute = 'inicio';
 let routeParams = {};
 let isHydratingSession = false;
+let openBellNotifications = [];
 
 const ADMIN_DIRECT_SUBROUTES = {
     emprestimos: 'secretaria',
@@ -332,38 +334,63 @@ function renderAppChrome() {
     updateNotificationBell();
 }
 
-function updateNotificationBell() {
-    const notifications = store.computeNotifications();
-    const badge = document.getElementById('bell-badge');
-    const list = document.getElementById('bell-list');
+function isBellPopoverOpen() {
+    const pop = document.getElementById('bell-popover');
+    return Boolean(pop && !pop.classList.contains('hidden'));
+}
 
-    if (badge) {
-        badge.textContent = notifications.length;
-        badge.classList.toggle('hidden', notifications.length === 0);
+function renderBellList(items = []) {
+    const list = document.getElementById('bell-list');
+    if (!list) return;
+
+    if (items.length === 0) {
+        list.innerHTML = '<div class="empty-muted p-md">Tudo em dia! Nenhuma pendência detectada.</div>';
+        return;
     }
 
-    if (list) {
-        if (notifications.length === 0) {
-            list.innerHTML = '<div class="empty-muted p-md">Tudo em dia! Nenhuma pendência detectada.</div>';
-        } else {
-            list.innerHTML = notifications.map(n => `
-                <button type="button" class="bell-item" data-bell-nav="${escapeHTML(n.targetView)}" data-bell-action="${escapeHTML(n.action || '')}">
-                    <div class="bell-icon bell-${n.type}"><i class="fa-solid ${n.icon}"></i></div>
-                    <div>
-                        <strong>${escapeHTML(n.title)}</strong>
-                        <div class="text-xs text-muted">${escapeHTML(n.subtitle)}</div>
-                    </div>
-                </button>
-            `).join('');
+    list.innerHTML = items.map(n => `
+        <button type="button" class="bell-item" data-bell-nav="${escapeHTML(n.targetView)}" data-bell-action="${escapeHTML(n.action || '')}">
+            <div class="bell-icon bell-${n.type}"><i class="fa-solid ${n.icon}"></i></div>
+            <div>
+                <strong>${escapeHTML(n.title)}</strong>
+                <div class="text-xs text-muted">${escapeHTML(n.subtitle)}</div>
+            </div>
+        </button>
+    `).join('');
 
-            list.querySelectorAll('[data-bell-nav]').forEach(btn => {
-                btn.addEventListener('click', () => {
-                    document.getElementById('bell-popover')?.classList.add('hidden');
-                    const extra = btn.dataset.bellAction === 'open-mural' ? { openMural: true } : {};
-                    navigateTo(btn.dataset.bellNav, extra);
-                });
-            });
-        }
+    list.querySelectorAll('[data-bell-nav]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const target = btn.dataset.bellNav;
+            const extra = btn.dataset.bellAction === 'open-mural' ? { openMural: true } : {};
+            closeBellPopover();
+            navigateTo(target, extra);
+        });
+    });
+}
+
+function closeBellPopover() {
+    document.getElementById('bell-popover')?.classList.add('hidden');
+    openBellNotifications = [];
+    updateNotificationBell();
+}
+
+function updateNotificationBell() {
+    const unread = getUnreadNotifications(store.computeNotifications(), store.state.sessionUser);
+    const bellWrap = document.getElementById('bell-wrap');
+    const badge = document.getElementById('bell-badge');
+    const popoverOpen = isBellPopoverOpen();
+
+    if (badge) {
+        badge.textContent = unread.length;
+        badge.classList.toggle('hidden', unread.length === 0);
+    }
+
+    if (bellWrap) {
+        bellWrap.classList.toggle('hidden', unread.length === 0 && !popoverOpen);
+    }
+
+    if (!popoverOpen) {
+        renderBellList(unread);
     }
 }
 
@@ -828,12 +855,28 @@ async function boot() {
     document.getElementById('mobile-drawer-backdrop')?.addEventListener('click', closeMobileSidebar);
     document.getElementById('btn-bell')?.addEventListener('click', (e) => {
         e.stopPropagation();
-        document.getElementById('bell-popover')?.classList.toggle('hidden');
+        if (isBellPopoverOpen()) {
+            closeBellPopover();
+            return;
+        }
+        const unread = getUnreadNotifications(store.computeNotifications(), store.state.sessionUser);
+        if (unread.length === 0) {
+            updateNotificationBell();
+            return;
+        }
+        openBellNotifications = unread;
+        renderBellList(openBellNotifications);
+        document.getElementById('bell-popover')?.classList.remove('hidden');
+        markNotificationsRead(openBellNotifications, store.state.sessionUser);
+        const badge = document.getElementById('bell-badge');
+        if (badge) {
+            badge.textContent = '0';
+            badge.classList.add('hidden');
+        }
     });
     document.addEventListener('click', (e) => {
-        const pop = document.getElementById('bell-popover');
-        if (pop && !pop.classList.contains('hidden') && !e.target.closest('.bell-wrap')) {
-            pop.classList.add('hidden');
+        if (isBellPopoverOpen() && !e.target.closest('.bell-wrap')) {
+            closeBellPopover();
         }
     });
 
@@ -844,7 +887,7 @@ async function boot() {
         } else if (e.key === 'Escape') {
             const modalRoot = document.getElementById('modal-root');
             if (modalRoot && modalRoot.innerHTML) modalRoot.innerHTML = '';
-            document.getElementById('bell-popover')?.classList.add('hidden');
+            if (isBellPopoverOpen()) closeBellPopover();
             closeMobileSidebar();
         }
     });

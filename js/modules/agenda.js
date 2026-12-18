@@ -51,10 +51,9 @@ export function renderAgenda(container, options = {}) {
 
     container.innerHTML = `
         <div class="view-header">
-            <div>
-                <span class="eyebrow-tag"><i class="fa-solid fa-calendar-check"></i> Espaços do IAD • Semestre ${escapeHTML(activeSem?.title || 'Atual')}</span>
+            <div class="view-title-row">
                 <h1>${isAdmin ? 'Agendamentos & Eventos' : 'Salas Vagas & Agenda'}</h1>
-                <p class="subtitle">Consulte salas vagas, visualize a timeline das 08h às 22h e agende aulas semanais ou eventos pontuais/recorrentes.</p>
+                ${activeSem?.title ? `<span class="sem-pill">${escapeHTML(activeSem.title)}</span>` : ''}
             </div>
             <div class="header-actions">
                 <button class="btn btn-secondary" id="btn-export-ics" title="Exportar agenda e grade do semestre para .ics">
@@ -156,10 +155,9 @@ export function renderHorarios(container) {
 
     container.innerHTML = `
         <div class="view-header">
-            <div>
-                <span class="eyebrow-tag"><i class="fa-solid fa-clock"></i> Grade Semestral • Turnos 08–12 / 14–18 / 18–22</span>
+            <div class="view-title-row">
                 <h1>Horários & Grade de Aulas</h1>
-                <p class="subtitle">Organização por turnos oficiais (Manhã 08h–12h, Tarde 14h–18h, Noite 18h–22h) no semestre ${escapeHTML(activeSem?.title || 'Atual')}.</p>
+                ${activeSem?.title ? `<span class="sem-pill">${escapeHTML(activeSem.title)}</span>` : ''}
             </div>
             <div class="header-actions">
                 <button class="btn btn-secondary" id="hor-export-ics"><i class="fa-solid fa-file-export"></i> Exportar .ICS</button>

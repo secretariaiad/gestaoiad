@@ -747,7 +747,8 @@ export const store = {
                     icon: 'fa-user-clock',
                     title: `${pendingUsers.length} cadastro(s) aguardando aprovação`,
                     subtitle: 'Fila de Moderação → Cadastros',
-                    targetView: 'moderacao'
+                    targetView: 'moderacao',
+                    signature: pendingUsers.map(u => String(u.id || u.email || '')).sort().join(',')
                 });
             }
 
@@ -759,7 +760,8 @@ export const store = {
                     icon: 'fa-calendar-plus',
                     title: `${pendingBookings.length} reserva(s) de sala pendente(s)`,
                     subtitle: 'Fila de Moderação → Reservas',
-                    targetView: 'moderacao'
+                    targetView: 'moderacao',
+                    signature: pendingBookings.map(b => String(b.id || '')).sort().join(',')
                 });
             }
 
@@ -771,7 +773,8 @@ export const store = {
                     icon: 'fa-screwdriver-wrench',
                     title: `${triageReqs.length} chamado(s) de manutenção em triagem`,
                     subtitle: 'Fila de Moderação → PROINFRA',
-                    targetView: 'moderacao'
+                    targetView: 'moderacao',
+                    signature: triageReqs.map(r => String(r.id || '')).sort().join(',')
                 });
             }
 
@@ -783,7 +786,8 @@ export const store = {
                     icon: 'fa-handshake',
                     title: `${preLoans.length} pré-solicitação(ões) de empréstimo`,
                     subtitle: 'Confirmar retirada presencial',
-                    targetView: 'moderacao'
+                    targetView: 'moderacao',
+                    signature: preLoans.map(l => String(l.id || '')).sort().join(',')
                 });
             }
 
@@ -801,7 +805,8 @@ export const store = {
                     icon: 'fa-file-contract',
                     title: `${expiringContracts.length} contrato(s) vencendo em até 120 dias`,
                     subtitle: 'Operações → Contratos',
-                    targetView: 'contratos'
+                    targetView: 'contratos',
+                    signature: expiringContracts.map(c => `${c.id || c.company || ''}:${c.validity_date || ''}`).sort().join(',')
                 });
             }
 
@@ -815,7 +820,8 @@ export const store = {
                     title: `${unreadNotes.length} recado(s) novo(s) no Mural`,
                     subtitle: 'Painel de Gestão → Mural de Recados',
                     targetView: 'dashboard',
-                    action: 'open-mural'
+                    action: 'open-mural',
+                    signature: unreadNotes.map(n => `${n.id || ''}:${n.created_at || ''}`).sort().join(',')
                 });
             }
 
@@ -828,7 +834,8 @@ export const store = {
                     icon: 'fa-boxes-stacked',
                     title: `${lowStock.length} item(ns) com estoque baixo no Almoxarifado`,
                     subtitle: 'Operações → Almoxarifado',
-                    targetView: 'almoxarifado'
+                    targetView: 'almoxarifado',
+                    signature: lowStock.map(i => `${i.id || i.name || ''}:${i.qty}`).sort().join(',')
                 });
             }
         } else if (this.state.sessionUser) {
@@ -841,7 +848,8 @@ export const store = {
                     icon: 'fa-clock',
                     title: `Você tem ${myBookings.length} reserva(s) em análise`,
                     subtitle: 'Acompanhar em Minhas Solicitações',
-                    targetView: 'minhas-solicitacoes'
+                    targetView: 'minhas-solicitacoes',
+                    signature: myBookings.map(b => String(b.id || '')).sort().join(',')
                 });
             }
         }

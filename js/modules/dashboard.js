@@ -154,10 +154,9 @@ export function renderDashboard(container, navigateTo, options = {}) {
 
     container.innerHTML = `
         <div class="view-header">
-            <div>
-                <span class="eyebrow-tag"><i class="fa-solid fa-building-columns"></i> Secretaria do IAD • Semestre ${escapeHTML(activeSem?.title || '')}</span>
+            <div class="view-title-row">
                 <h1>Painel de Gestão</h1>
-                <p class="subtitle">Visão operacional de hoje (${escapeHTML(formatDateBR(today))} • ${escapeHTML(nowHHMM)}) — aulas, agendamentos, empréstimos e espaços.</p>
+                ${activeSem?.title ? `<span class="sem-pill">${escapeHTML(activeSem.title)}</span>` : ''}
             </div>
             <div class="header-actions">
                 <button type="button" class="btn btn-primary" id="btn-find-free-room">
@@ -178,14 +177,14 @@ export function renderDashboard(container, navigateTo, options = {}) {
                 <div class="kpi-icon"><i class="fa-solid fa-chalkboard-user"></i></div>
                 <div class="kpi-meta">
                     <span class="kpi-value">${activeOrNextClasses.length}<small class="text-xs text-muted"> / ${todayClasses.length}</small></span>
-                    <span class="kpi-label">Aulas Atuais/Próximas Hoje</span>
+                    <span class="kpi-label">Aulas Hoje</span>
                 </div>
             </div>
             <div class="kpi-card kpi-terracotta" data-nav="agenda" role="button" tabindex="0">
                 <div class="kpi-icon"><i class="fa-solid fa-calendar-check"></i></div>
                 <div class="kpi-meta">
                     <span class="kpi-value">${todayBookings.length}</span>
-                    <span class="kpi-label">Agendamentos para Hoje</span>
+                    <span class="kpi-label">Agendamentos Hoje</span>
                 </div>
             </div>
             <div class="kpi-card kpi-charcoal" data-nav="emprestimos" role="button" tabindex="0">
@@ -195,11 +194,11 @@ export function renderDashboard(container, navigateTo, options = {}) {
                     <span class="kpi-label">Itens Emprestados</span>
                 </div>
             </div>
-            <div class="kpi-card" data-nav="moderacao" role="button" tabindex="0">
+            <div class="kpi-card" data-nav="moderacao" role="button" tabindex="0" title="${pendingModCount} moderação • ${openReqs.length} PROINFRA">
                 <div class="kpi-icon"><i class="fa-solid fa-inbox"></i></div>
                 <div class="kpi-meta">
                     <span class="kpi-value">${pendingModCount + openReqs.length}</span>
-                    <span class="kpi-label">Pendências (${pendingModCount} mod. • ${openReqs.length} PROINFRA)</span>
+                    <span class="kpi-label">Pendências</span>
                 </div>
             </div>
         </div>
@@ -220,9 +219,6 @@ export function renderDashboard(container, navigateTo, options = {}) {
                 <div class="card-header">
                     <div class="flex-row flex-wrap gap-sm">
                         <h3><i class="fa-solid fa-chalkboard-user"></i> Aulas do Dia (${formatDateBR(today)})</h3>
-                        <span class="badge badge-amber">${activeOrNextClasses.length} ativa(s)/próxima(s)</span>
-                        <span class="badge badge-area-musica"><i class="fa-solid fa-music"></i> Música (${musicClasses.length})</span>
-                        <span class="badge badge-area-artes"><i class="fa-solid fa-palette"></i> Artes (${artesClasses.length})</span>
                         ${pastClasses.length > 0 ? `
                             <label class="checkbox-inline text-xs">
                                 <input type="checkbox" id="chk-show-past-classes" ${showPastClasses ? 'checked' : ''}>

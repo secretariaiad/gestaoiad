@@ -50,9 +50,7 @@ export function renderInternships(container) {
     container.innerHTML = `
         <div class="view-header">
             <div>
-                <span class="eyebrow-tag"><i class="fa-solid fa-graduation-cap"></i> Registros Acadêmicos</span>
                 <h1>Estágios & Homologações</h1>
-                <p class="subtitle">Cadastre estágios com leitura automática por OCR (imagem de termo) e links diretos para o SEI.</p>
             </div>
             <div class="header-actions">
                 <button class="btn btn-primary" id="btn-new-intern"><i class="fa-solid fa-plus"></i> Novo Estágio (OCR)</button>
@@ -205,9 +203,7 @@ export function renderScholars(container) {
     container.innerHTML = `
         <div class="view-header">
             <div>
-                <span class="eyebrow-tag"><i class="fa-solid fa-key"></i> Autorização de Acesso</span>
                 <h1>Bolsistas Autorizados</h1>
-                <p class="subtitle">Controle de discentes autorizados a retirar chaves de laboratórios e salas.</p>
             </div>
             <div class="header-actions">
                 <button class="btn btn-primary" id="btn-new-scholar"><i class="fa-solid fa-user-plus"></i> Cadastrar Bolsista</button>
@@ -325,9 +321,7 @@ export function renderRoomsAndKeys(container) {
     container.innerHTML = `
         <div class="view-header">
             <div>
-                <span class="eyebrow-tag"><i class="fa-solid fa-door-open"></i> Mapeamento Completo</span>
                 <h1>Salas e Espaços do IAD</h1>
-                <p class="subtitle">Consulte todas as salas, espaços e permissões de reserva do Instituto de Artes e Design.</p>
             </div>
         </div>
 
@@ -581,9 +575,7 @@ export function renderOrganogramView(container, options = {}) {
     container.innerHTML = `
         <div class="view-header">
             <div>
-                <span class="eyebrow-tag"><i class="fa-solid fa-sitemap"></i> Estrutura Institucional IAD</span>
                 <h1>Organograma Institucional do IAD</h1>
-                <p class="subtitle">Hierarquia editável (Conselho de Unidade, Direção, Secretarias, DMU, DAD, DAV, Colegiados e NDEs) integrada às convocações.</p>
             </div>
             <div class="header-actions">
                 <button type="button" class="btn btn-primary" id="btn-new-organ"><i class="fa-solid fa-plus"></i> Nova Unidade no Organograma</button>
@@ -695,9 +687,7 @@ export function renderEmployeesView(container) {
     container.innerHTML = `
         <div class="view-header">
             <div>
-                <span class="eyebrow-tag"><i class="fa-solid fa-users"></i> Corpo Docente, TAEs & Equipe</span>
                 <h1>Servidores Cadastrados</h1>
-                <p class="subtitle">Consulte e gerencie docentes, TAEs e terceirizados do IAD integrados às convocações, atas e e-mails em lote.</p>
             </div>
             <div class="header-actions">
                 <button type="button" class="btn btn-secondary" id="btn-copy-docentes"><i class="fa-solid fa-at"></i> E-mails Docentes</button>
@@ -1296,9 +1286,7 @@ export function renderPhoneCatalog(container) {
     container.innerHTML = `
         <div class="view-header">
             <div>
-                <span class="eyebrow-tag"><i class="fa-solid fa-address-book"></i> Consulta Pública UFJF</span>
                 <h1>Catálogo Telefônico & E-mails</h1>
-                <p class="subtitle">Contatos do IAD, unidades acadêmicas, pró-reitorias e serviços essenciais da UFJF.</p>
             </div>
         </div>
 
